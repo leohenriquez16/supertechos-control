@@ -1,0 +1,15 @@
+{
+  "name": "Programa Nacional de Pintura · Banreservas",
+  "short_name": "Pintura Banreservas",
+  "description": "Oficinas Comerciales Banreservas: levantamientos de pintura, medidas, fotos y documentos por oficina.",
+  "start_url": "/red-sucursales",
+  "scope": "/red-sucursales",
+  "display": "standalone",
+  "background_color": "#F1F3F6",
+  "theme_color": "#264E72",
+  "lang": "es",
+  "icons": [
+    { "src": "/rs-brand/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/rs-brand/icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

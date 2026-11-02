@@ -44,6 +44,123 @@
         "/private/tmp/claude-501/-Users-leonardohenrinquez-Projects-supertechos-control/bf880a9c-a335-4df9-bb56-16991e187aba/scratchpad"
       ],
       "port": 8791
+    },
+    {
+      "name": "compras-cot",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": [
+        "--prefix",
+        ".claude/worktrees/compras-cot",
+        "next",
+        "dev",
+        ".claude/worktrees/compras-cot",
+        "-p",
+        "3011"
+      ],
+      "port": 3011
+    },
+    {
+      "name": "pintura-ipad",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": [
+        "--prefix",
+        ".claude/worktrees/pintura-ipad",
+        "next",
+        "dev",
+        ".claude/worktrees/pintura-ipad",
+        "-p",
+        "3012"
+      ],
+      "port": 3012
+    },
+    {
+      "name": "mo-dias",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "/Users/leonardohenrinquez/Projects/supertechos-control/.claude/worktrees/mo-dias",
+        "run",
+        "dev",
+        "--",
+        "-p",
+        "3017"
+      ],
+      "port": 3017
+    },
+    {
+      "name": "presupuesto-casa",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "8792",
+        "--directory",
+        "/Users/leonardohenrinquez/Finanzas Personales/app/pwa"
+      ],
+      "port": 8792
+    },
+    {
+      "name": "supertechos-worktree",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "cd /Users/leonardohenrinquez/Projects/supertechos-control/.claude/worktrees/sistema-default && npx next dev -p 3005"
+      ],
+      "port": 3005
+    },
+    {
+      "name": "rentab-wt",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "cd /private/tmp/claude-501/wt-rentab && npx next dev -p 3011"
+      ],
+      "port": 3011
+    },
+    {
+      "name": "paredes-demo",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "cd /Users/leonardohenrinquez/Projects/supertechos-control/.claude/worktrees/coord-abrir && npx next dev -p 3021"
+      ],
+      "port": 3021
+    },
+    {
+      "name": "fecha-inicio",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "cd /Users/leonardohenrinquez/Projects/st-fecha-inicio && npx next dev -p 3023"
+      ],
+      "port": 3023
+    },
+    {
+      "name": "red-sucursales",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "cd /Users/leonardohenrinquez/Projects/supertechos-control && npx next dev -p 3030"
+      ],
+      "port": 3030
+    },
+    {
+      "name": "fotos-girar",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "cd /Users/leonardohenrinquez/Projects/supertechos-control/.claude/worktrees/fotos-girar && npx next dev -p 3031"
+      ],
+      "port": 3031
+    },
+    {
+      "name": "disponibilidad",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "cd /Users/leonardohenrinquez/Projects/st-disponibilidad && npx next dev -p 3032"
+      ],
+      "port": 3032
     }
   ]
 }

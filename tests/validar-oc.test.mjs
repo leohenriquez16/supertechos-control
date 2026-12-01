@@ -152,5 +152,23 @@ caso('nombre pegado pero código de otro sitio → no pasa', () => {
   assert.equal(r.ok, false);
 });
 
+// v8.103.3: Bonao — el SAP deja solo "DO-03-MN" (6 caracteres). OC 4500160546, techo + pintura.
+const bonao = { nombre: 'CALLE 16 DE AGOSTO, BONAO', codigoUt: 'DO-03-MN-01019-14', cotizacionRef: 'ST-C6073', cotizacionMonto: 229910,
+  cotizacionesSitio: [{ ref: 'ST-C6074', monto: 86854.52 }] };
+const ocBonao = (sitio, codigo) => ({ ...ocAlmirante(), numero_oc: '4500160546', subtotal: 316757.46, impuestos: 57016.34, total: 373773.80,
+  sitios: [{ nombre: sitio, codigo }] });
+caso('código cortado a 6 (DO-03-MN) + nombre igual → pasa', () => {
+  const r = validarOC(ocBonao('SITIO CALLE 16 DE AGOSTO, BONAO-DO-03-MN', 'DO-03-MN'), bonao, { sinFirma: true });
+  assert.equal(r.ok, true, r.errores.join(' | '));
+});
+caso('código cortado a 6 pero nombre de otro sitio → no pasa', () => {
+  const r = validarOC(ocBonao('SITIO LAS AMAPOLAS, BONAO-DO-03-MN', 'DO-03-MN'), bonao, { sinFirma: true });
+  assert.equal(r.ok, false);
+});
+caso('nombre igual pero otra provincia (DO-03-SG) → no pasa', () => {
+  const r = validarOC(ocBonao('SITIO CALLE 16 DE AGOSTO, BONAO-DO-03-SG', 'DO-03-SG'), bonao, { sinFirma: true });
+  assert.equal(r.ok, false);
+});
+
 console.log(`\n${ok} pasadas, ${fallos.length} fallidas`);
 if (fallos.length) { fallos.forEach(f => console.log('  ✗ ' + f)); process.exit(1); }

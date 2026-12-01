@@ -1,4 +1,5 @@
 import { registrarUsoIA } from '../../../../lib/aiUsageServer'; // v8.42.3: medidor de consumo IA
+import { MODELO_IA, PARAMS_IA, textoRespuestaIA } from '../../../../lib/modeloIA';
 // v8.35.3: Compara dos inspecciones del mismo vehículo con AI (visión) y devuelve
 // las diferencias (daños nuevos, limpieza, odómetro). Mismo patrón que
 // /api/caja-chica/parse-comprobante (edge, fetch directo a Anthropic).
@@ -52,7 +53,8 @@ export async function POST(request) {
         'anthropic-version': '2023-06-01',
       },
       body: JSON.stringify({
-        model: 'claude-sonnet-4-5-20250929',
+        model: MODELO_IA,
+        ...PARAMS_IA,
         max_tokens: 1500,
         messages: [{ role: 'user', content }],
       }),
@@ -65,8 +67,8 @@ export async function POST(request) {
     }
 
     const data = await resp.json();
-    await registrarUsoIA({ funcion: 'vehiculos_inspecciones', modelo: 'claude-sonnet-4-5-20250929', usage: data?.usage });
-    const text = (data.content || []).filter(c => c.type === 'text').map(c => c.text).join('').trim();
+    await registrarUsoIA({ funcion: 'vehiculos_inspecciones', modelo: MODELO_IA, usage: data?.usage });
+    const text = textoRespuestaIA(data);
     if (!text) return json({ error: 'Respuesta vacía del modelo' }, 500);
 
     let jsonText = text;

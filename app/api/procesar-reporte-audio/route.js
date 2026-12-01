@@ -1,4 +1,5 @@
 import { registrarUsoIA } from '../../../lib/aiUsageServer'; // v8.42.3: medidor de consumo IA
+import { MODELO_IA, PARAMS_IA, textoRespuestaIA } from '../../../lib/modeloIA';
 export const runtime = 'edge';
 export const maxDuration = 60;
 
@@ -111,7 +112,8 @@ IMPORTANTE:
         'anthropic-version': '2023-06-01',
       },
       body: JSON.stringify({
-        model: 'claude-sonnet-4-5-20250929',
+        model: MODELO_IA,
+        ...PARAMS_IA,
         max_tokens: 4000,
         messages: [{ role: 'user', content: prompt }],
       }),
@@ -127,8 +129,8 @@ IMPORTANTE:
     }
 
     const data = await response.json();
-    await registrarUsoIA({ funcion: 'audio_reporte', modelo: 'claude-sonnet-4-5-20250929', usage: data?.usage });
-    const textContent = data.content?.[0]?.text || '';
+    await registrarUsoIA({ funcion: 'audio_reporte', modelo: MODELO_IA, usage: data?.usage });
+    const textContent = textoRespuestaIA(data) || '';
 
     // Extraer JSON del response
     let resultado = null;

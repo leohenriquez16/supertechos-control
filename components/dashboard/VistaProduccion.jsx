@@ -17,6 +17,7 @@ import React, { useMemo, useState, useEffect } from 'react';
 import { ArrowLeft, TrendingUp, Filter, ChevronDown, ChevronRight, AlertTriangle, Info, CalendarRange } from 'lucide-react';
 import { formatRD, formatNum, formatFechaCorta } from '../../lib/helpers/formato';
 import * as db from '../../lib/db'; // v8.42.3: medidor de consumo IA
+import { costoUsdIA } from '../../lib/modeloIA'; // v8.103.3: precio según el modelo de cada llamada
 // v8.74.0: resumen mensual Aprobado vs Facturado vs Ejecutado (sin ITBIS)
 import { ejecutadoPorMes, armarResumenMensual } from '../../lib/helpers/resumenMensual';
 
@@ -65,23 +66,24 @@ export default function VistaProduccion({ usuario, data, onVolver }) {
     const desde = new Date(); desde.setDate(desde.getDate() - 14);
     db.listarUsoIA({ desde: desde.toISOString() }).then(setUsoIA).catch(() => {});
   }, []);
-  // Precios claude-sonnet-4-5: US$3/M entrada, US$15/M salida
+  // v8.103.3: cada llamada se valora con el precio de SU modelo (Sonnet 4.5 hasta el 30-nov-2026:
+  // US$3/US$15 por millón; Sonnet 5.5 desde entonces: US$2/US$10).
   const usoIAResumen = useMemo(() => {
     const porDia = {}, porFuncion = {};
-    let inTot = 0, outTot = 0;
+    let usdTot = 0;
     usoIA.forEach(u => {
       const d = String(u.created_at).slice(0, 10);
-      (porDia[d] = porDia[d] || { in: 0, out: 0, n: 0 });
-      porDia[d].in += u.input_tokens; porDia[d].out += u.output_tokens; porDia[d].n += 1;
-      (porFuncion[u.funcion] = porFuncion[u.funcion] || { in: 0, out: 0, n: 0 });
-      porFuncion[u.funcion].in += u.input_tokens; porFuncion[u.funcion].out += u.output_tokens; porFuncion[u.funcion].n += 1;
-      inTot += u.input_tokens; outTot += u.output_tokens;
+      const usd = costoUsdIA(u.modelo, u.input_tokens, u.output_tokens);
+      (porDia[d] = porDia[d] || { in: 0, out: 0, n: 0, usd: 0 });
+      porDia[d].in += u.input_tokens; porDia[d].out += u.output_tokens; porDia[d].n += 1; porDia[d].usd += usd;
+      (porFuncion[u.funcion] = porFuncion[u.funcion] || { in: 0, out: 0, n: 0, usd: 0 });
+      porFuncion[u.funcion].in += u.input_tokens; porFuncion[u.funcion].out += u.output_tokens; porFuncion[u.funcion].n += 1; porFuncion[u.funcion].usd += usd;
+      usdTot += usd;
     });
-    const usd = (i, o) => (i / 1e6) * 3 + (o / 1e6) * 15;
     return {
-      dias: Object.entries(porDia).sort((a, b) => b[0].localeCompare(a[0])).slice(0, 14).map(([d, v]) => ({ d, ...v, usd: usd(v.in, v.out) })),
-      funciones: Object.entries(porFuncion).sort((a, b) => usd(b[1].in, b[1].out) - usd(a[1].in, a[1].out)).map(([f, v]) => ({ f, ...v, usd: usd(v.in, v.out) })),
-      totalUsd: usd(inTot, outTot), llamadas: usoIA.length,
+      dias: Object.entries(porDia).sort((a, b) => b[0].localeCompare(a[0])).slice(0, 14).map(([d, v]) => ({ d, ...v })),
+      funciones: Object.entries(porFuncion).sort((a, b) => b[1].usd - a[1].usd).map(([f, v]) => ({ f, ...v })),
+      totalUsd: usdTot, llamadas: usoIA.length,
     };
   }, [usoIA]);
 
@@ -494,7 +496,7 @@ export default function VistaProduccion({ usuario, data, onVolver }) {
             </div>
           </div>
         )}
-        <div className="text-[10px] text-zinc-600 mt-2">Estimado con precios de claude-sonnet-4-5 (US$3/M entrada · US$15/M salida). ⚠ = día con más de US$5.</div>
+        <div className="text-[10px] text-zinc-600 mt-2">Estimado con el precio del modelo de cada llamada (Sonnet 5.5: US$2/M entrada · US$10/M salida; antes Sonnet 4.5: US$3/US$15). ⚠ = día con más de US$5.</div>
       </div>
     </div>
   );

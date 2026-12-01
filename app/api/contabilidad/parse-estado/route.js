@@ -1,4 +1,5 @@
 import { registrarUsoIA } from '../../../../lib/aiUsageServer'; // v8.42.3: medidor de consumo IA
+import { MODELO_IA, PARAMS_IA, textoRespuestaIA } from '../../../../lib/modeloIA';
 // app/api/contabilidad/parse-estado/route.js
 // v8.26.2: [Conciliación bancaria] Parsea un ESTADO DE CUENTA bancario (PDF, foto
 // o CSV/texto) con Claude y devuelve los movimientos como JSON. Mismo patrón que
@@ -70,7 +71,8 @@ export async function POST(request) {
         'anthropic-version': '2023-06-01',
       },
       body: JSON.stringify({
-        model: 'claude-sonnet-4-5-20250929',
+        model: MODELO_IA,
+        ...PARAMS_IA,
         max_tokens: 8000,
         messages: [{ role: 'user', content }],
       }),
@@ -82,8 +84,8 @@ export async function POST(request) {
     }
 
     const data = await response.json();
-    await registrarUsoIA({ funcion: 'contabilidad_parse_estado', modelo: 'claude-sonnet-4-5-20250929', usage: data?.usage });
-    const text = (data.content || []).filter(c => c.type === 'text').map(c => c.text).join('').trim();
+    await registrarUsoIA({ funcion: 'contabilidad_parse_estado', modelo: MODELO_IA, usage: data?.usage });
+    const text = textoRespuestaIA(data);
     const jsonMatch = text.match(/\{[\s\S]*\}/);
     if (!jsonMatch) {
       return new Response(JSON.stringify({ error: 'No se pudo interpretar la respuesta del modelo' }), { status: 500 });

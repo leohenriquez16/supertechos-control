@@ -1,4 +1,5 @@
 import { registrarUsoIA } from '../../../../lib/aiUsageServer'; // v8.42.3: medidor de consumo IA
+import { MODELO_IA, PARAMS_IA, textoRespuestaIA } from '../../../../lib/modeloIA';
 // v8.19.45: Endpoint que recibe la foto/base64 de un COMPROBANTE DE PAGO BANCARIO
 // (transferencia, depósito, pago a tercero) y extrae con Claude Vision:
 // monto, fecha del pago, banco, número de referencia/transacción, beneficiario.
@@ -68,7 +69,8 @@ export async function POST(request) {
         'anthropic-version': '2023-06-01',
       },
       body: JSON.stringify({
-        model: 'claude-sonnet-4-5-20250929',
+        model: MODELO_IA,
+        ...PARAMS_IA,
         max_tokens: 1000,
         messages: [{
           role: 'user',
@@ -90,8 +92,8 @@ export async function POST(request) {
     }
 
     const data = await response.json();
-    await registrarUsoIA({ funcion: 'parse_comprobante', modelo: 'claude-sonnet-4-5-20250929', usage: data?.usage });
-    const text = (data.content || []).filter(c => c.type === 'text').map(c => c.text).join('').trim();
+    await registrarUsoIA({ funcion: 'parse_comprobante', modelo: MODELO_IA, usage: data?.usage });
+    const text = textoRespuestaIA(data);
     if (!text) {
       return new Response(JSON.stringify({ error: 'Respuesta vacía del modelo' }), { status: 500 });
     }
@@ -138,7 +140,7 @@ export async function POST(request) {
       }
     }
 
-    return new Response(JSON.stringify({ datos: parsed, modelo: 'claude-sonnet-4-5-20250929' }), {
+    return new Response(JSON.stringify({ datos: parsed, modelo: MODELO_IA }), {
       status: 200,
       headers: { 'Content-Type': 'application/json' },
     });

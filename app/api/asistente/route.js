@@ -1,4 +1,5 @@
 import { registrarUsoIA } from '../../../lib/aiUsageServer'; // v8.42.3: medidor de consumo IA
+import { MODELO_IA, PARAMS_IA, textoRespuestaIA } from '../../../lib/modeloIA';
 export const runtime = 'edge';
 export const maxDuration = 60;
 
@@ -91,7 +92,8 @@ ${MANUAL_ERP}`;
         'anthropic-version': '2023-06-01',
       },
       body: JSON.stringify({
-        model: 'claude-sonnet-4-5-20250929',
+        model: MODELO_IA,
+        ...PARAMS_IA,
         max_tokens: 1024,
         system: systemPrompt,
         messages,
@@ -105,8 +107,8 @@ ${MANUAL_ERP}`;
     }
 
     const data = await response.json();
-    await registrarUsoIA({ funcion: 'asistente', modelo: 'claude-sonnet-4-5-20250929', usage: data?.usage, usuarioNombre: nombreUsuario || (esAdmin ? "admin" : rolUsuario) });
-    const respuesta = data.content?.[0]?.text || 'No pude generar respuesta.';
+    await registrarUsoIA({ funcion: 'asistente', modelo: MODELO_IA, usage: data?.usage, usuarioNombre: nombreUsuario || (esAdmin ? "admin" : rolUsuario) });
+    const respuesta = textoRespuestaIA(data) || 'No pude generar respuesta.';
 
     return new Response(JSON.stringify({ respuesta }), {
       status: 200,

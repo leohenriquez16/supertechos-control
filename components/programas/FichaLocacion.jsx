@@ -64,7 +64,12 @@ export default function FichaLocacion({ locacion: l, usuario, onCerrar, onCambio
     try {
       const resp = await fetch('/api/extract-pdf', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ base64Data: await archivoABase64(file), prompt: EXTRAER_OC_PROMPT }) });
-      const datos = parsearRespuestaIA(await resp.text());
+      // v8.103.3: si la IA falla (p. ej. el modelo retirado el 30-nov-2026), el servidor responde
+      // { error } y antes eso se "validaba" como una OC sin número: Miguel veía "No se encontró
+      // el número de la orden de compra" en OC buenas. Ahora se muestra el error real.
+      const texto = await resp.text();
+      const datos = parsearRespuestaIA(texto);
+      if (!resp.ok || datos?.error) throw new Error(`No se pudo leer la OC (falló la lectura con IA${datos?.error ? `: ${datos.error}` : ''}). No es un problema de la OC: avisa a soporte.`);
       if (!datos) throw new Error('No se pudo leer la OC. Intenta de nuevo.');
       const usadas = await db.numerosOCPrograma(l.programaId, l.id);
       // v8.72.2: la OC puede traer techo + pintura: se cuadra contra todas las cotizaciones del sitio.

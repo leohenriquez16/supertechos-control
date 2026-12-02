@@ -1,4 +1,5 @@
 import { registrarUsoIA } from '../../../../lib/aiUsageServer'; // v8.42.3: medidor de consumo IA
+import { MODELO_IA, PARAMS_IA, textoRespuestaIA } from '../../../../lib/modeloIA';
 // v8.39.0: Lee la COTIZACIÓN adjunta de una requisición-compra con Claude Vision
 // y genera la ORDEN DE COMPRA en BORRADOR en Odoo (Lily la revisa antes de
 // confirmar). Guarda oc_odoo_id/name en la requisición para no duplicar.
@@ -73,7 +74,8 @@ export async function POST(request) {
         'anthropic-version': '2023-06-01',
       },
       body: JSON.stringify({
-        model: 'claude-sonnet-4-5-20250929',
+        model: MODELO_IA,
+        ...PARAMS_IA,
         max_tokens: 2000,
         messages: [{ role: 'user', content: [bloqueDoc, { type: 'text', text: PROMPT }] }],
       }),
@@ -83,8 +85,8 @@ export async function POST(request) {
       return Response.json({ error: `Error de la IA (${ai.status})`, details: t.slice(0, 300) }, { status: 500 });
     }
     const aiData = await ai.json();
-    await registrarUsoIA({ funcion: 'compras_generar_oc', modelo: 'claude-sonnet-4-5-20250929', usage: aiData?.usage });
-    let text = (aiData.content || []).filter(c => c.type === 'text').map(c => c.text).join('').trim();
+    await registrarUsoIA({ funcion: 'compras_generar_oc', modelo: MODELO_IA, usage: aiData?.usage });
+    let text = textoRespuestaIA(aiData);
     const fence = text.match(/```(?:json)?\s*([\s\S]*?)```/);
     if (fence) text = fence[1].trim();
     const a = text.indexOf('{'); const b = text.lastIndexOf('}');

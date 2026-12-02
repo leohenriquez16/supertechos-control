@@ -1,4 +1,5 @@
 import { registrarUsoIA } from '../../../lib/aiUsageServer'; // v8.42.3: medidor de consumo IA
+import { MODELO_IA, PARAMS_IA } from '../../../lib/modeloIA';
 // v8.17.72: streaming para evitar 504 Gateway Timeout.
 // Antes esperábamos a que Anthropic terminara TODA la respuesta y recién ahí
 // devolvíamos al cliente. Con PDFs de cotización + prompt largo, la generación
@@ -31,7 +32,8 @@ export async function POST(request) {
         'anthropic-version': '2023-06-01',
       },
       body: JSON.stringify({
-        model: 'claude-sonnet-4-5-20250929',
+        model: MODELO_IA,
+        ...PARAMS_IA,
         max_tokens: 8000,
         stream: true,
         messages: [{
@@ -89,7 +91,7 @@ export async function POST(request) {
               }
             }
           }
-          await registrarUsoIA({ funcion: 'extract_pdf_cotizacion', modelo: 'claude-sonnet-4-5-20250929', usage: usoIA });
+          await registrarUsoIA({ funcion: 'extract_pdf_cotizacion', modelo: MODELO_IA, usage: usoIA });
           controller.close();
         } catch (e) {
           console.error('Stream error:', e);

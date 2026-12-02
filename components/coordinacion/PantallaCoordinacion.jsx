@@ -482,7 +482,8 @@ export default function PantallaCoordinacion({ usuario, data, onVolver }) {
 
       {revisando && (
         <ModalRevision site={revisando} proyecto={proyecto} usuario={usuario} data={data}
-          onCerrar={() => { setRevisando(null); recargar(); }} />
+          onCerrar={() => { setRevisando(null); recargar(); }}
+          onAbrirFormulario={(site) => { if (!proyecto) return; setRevisando(null); setFormPropio({ proyecto, site }); }} />
       )}
 
       {devolverSite && (

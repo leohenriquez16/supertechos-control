@@ -1,4 +1,4 @@
-import { plantillaPinturaV2, calcFilaSuperficie, totalesSuperficies, filasPorDefecto, avisosFila, filaIncompleta, leerNumero, resumenVisitaPintura, resumenSuperficies, labelPintura, textoNoPinta, textoTotales, textoMedidaArea, pendientesVisita, areasVigentes, CATALOGO_AREAS, SUPERFICIES, PINTURAS, ESTADOS_JARDINES, ESTADOS_TECHO, MOTIVOS_PENDIENTE, mlLineasParqueo, filasParqueoSimple, textoParqueo } from '../lib/pinturaCatalogo.js';
+import { midePorParedes, largosDeFila, textoParedes, plantillaPinturaV2, calcFilaSuperficie, totalesSuperficies, filasPorDefecto, avisosFila, filaIncompleta, leerNumero, resumenVisitaPintura, resumenSuperficies, labelPintura, textoNoPinta, textoTotales, textoMedidaArea, pendientesVisita, areasVigentes, CATALOGO_AREAS, SUPERFICIES, PINTURAS, ESTADOS_JARDINES, ESTADOS_TECHO, MOTIVOS_PENDIENTE, mlLineasParqueo, filasParqueoSimple, textoParqueo } from '../lib/pinturaCatalogo.js';
 import { visitaAlAbrir, visitaDeEstaPlantilla, estadoSitioAlCerrar, proyectoCompleto, esErrorDeRed, crearCambiosPendientes, claveArea, agruparPendientes, aplicarRespaldo, igualJson, grossDeArea } from '../lib/helpers/cicloLevantamiento.js';
 import { calcularCompletitud, showIfOk } from '../lib/helpers/completitudSurvey.js';
 import { readFileSync } from 'fs';
@@ -302,6 +302,33 @@ t('dato rechazado: el servidor trae código', !esErrorDeRed({ message: 'numeric 
   t('texto sin parqueo', textoParqueo({ parqueo_tiene: 'no' }) === 'No tiene parqueo' && textoParqueo({}) === null);
   t('discap. «no» no suma aunque quede cantidad vieja', !filasParqueoSimple({ ...g, parqueo_discap: 'no' }).some(f => f.superficie === 'discap'));
   t('catálogo de parqueo sin líneas/flechas/discap./bordillos', !CATALOGO_AREAS.parqueo.some(a => /Líneas|Flechas|discapacitado|Bordillos/.test(a.nombre)));
+}
+
+// --- v8.105.0: paredes una por una (perímetro = suma de largos, una sola altura)
+{
+  const f = calcFilaSuperficie({ superficie: 'paredes', pintura: 'semigloss', largos: ['4.2', 3.5, 4.2, '3.5'], alto_m: 2.8 });
+  t('perímetro = suma de las paredes', f.largo_m === 15.4);
+  t('m² = perímetro × altura', f.total === 43.12 && f.area_m2 === 43.12);
+  t('paredes vacías no cuentan', calcFilaSuperficie({ superficie: 'paredes', largos: [5, null, ''], alto_m: 3 }).total === 15);
+  t('sin ninguna pared no hay total', calcFilaSuperficie({ superficie: 'paredes', largos: [null], alto_m: 3 }).total === null);
+  t('con vanos y cantidad', calcFilaSuperficie({ superficie: 'paredes', largos: [5, 5], alto_m: 3, cantidad: 2, vanos_m2: 10 }).total === 50);
+  t('fila vieja sin largos sigue igual', calcFilaSuperficie({ superficie: 'paredes', largo_m: 33.67, alto_m: 3.2 }).total === 107.74);
+  t('largos de fila vieja = su largo', largosDeFila({ largo_m: 7 }).join() === '7' && largosDeFila({}).length === 1);
+  t('techo no usa la lista de paredes', !midePorParedes({ superficie: 'techo', ud: 'M2' }) && calcFilaSuperficie({ superficie: 'techo', ud: 'M2', largos: [1, 1], largo_m: 10, alto_m: 4 }).total === 40);
+  t('ml y und no miden por paredes', !midePorParedes({ superficie: 'hierros', ud: 'ML' }) && !midePorParedes({ superficie: 'senal', ud: 'UND' }));
+  t('texto de paredes', textoParedes(f) === '4.20 + 3.50 + 4.20 + 3.50 = 15.40 m' && textoParedes(calcFilaSuperficie({ superficie: 'paredes', largos: [5], alto_m: 3 })) === null);
+  t('PDF muestra el detalle de paredes', resumenSuperficies([f])[0] === 'Paredes (4 paredes: 4.20 + 3.50 + 4.20 + 3.50 = 15.40 m × 2.80 alto): 43.12 m² — Semigloss (Monto Uno Zero Satinada)');
+  // revisión: cambiar de superficie no deja la lista de paredes vieja
+  const aTecho = calcFilaSuperficie({ ...calcFilaSuperficie({ superficie: 'paredes', largos: [4.2, 3.5], alto_m: 2.8 }), superficie: 'techo', ud: 'M2' });
+  t('a techo se suelta la lista de paredes', aTecho.largos === undefined && aTecho.largo_m === 7.7);
+  const editado = calcFilaSuperficie({ ...aTecho, largo_m: 12, alto_m: 4 });
+  const deVuelta = calcFilaSuperficie({ ...editado, superficie: 'fachada', ud: 'M2' });
+  t('volver a pared respeta el largo corregido', deVuelta.largo_m === 12 && deVuelta.total === 48);
+  const aHierro = calcFilaSuperficie({ superficie: 'hierros', ud: 'ML', largos: [4.2, 3.5], largo_m: 7.7, alto_m: 2.8, pintura: 'esmalte' });
+  t('ml no imprime paredes', aHierro.largos === undefined && !/paredes/.test(resumenSuperficies([aHierro])[0]));
+  const cv = calcFilaSuperficie({ superficie: 'paredes', pintura: 'semigloss', largos: [5, 5], alto_m: 3, cantidad: 2, vanos_m2: 10 });
+  t('PDF muestra cantidad y vanos', cv.total === 50 && resumenSuperficies([cv])[0].startsWith('Paredes (2 paredes: 5.00 + 5.00 = 10.00 m × 3.00 alto × 2 − 10.00 m² vanos): 50.00 m²'));
+  t('aviso de largo usa el perímetro sumado', avisosFila(calcFilaSuperficie({ superficie: 'paredes', pintura: 'semigloss', largos: [200, 100], alto_m: 3 })).some(m => /300/.test(m)));
 }
 
 console.log(`pintura-levantamiento: ${ok} ok, ${ko} fallas`);

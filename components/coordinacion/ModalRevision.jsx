@@ -5,7 +5,7 @@
 
 import React, { useState } from 'react';
 import dynamic from 'next/dynamic';
-import { ArrowLeft, Check, Undo2, Loader2, X } from 'lucide-react';
+import { ArrowLeft, Check, Undo2, Loader2, X, ClipboardEdit } from 'lucide-react';
 import { validarOficina, devolverOficina } from '../../lib/surveys';
 import { ESTADO_OFICINA, estadoOficina } from '../../lib/helpers/coordinacion';
 
@@ -13,7 +13,9 @@ const SurveySiteDetail = dynamic(() => import('../surveys/SurveySiteDetail'), {
   ssr: false, loading: () => <div className="p-8 text-center text-zinc-500 text-sm">Cargando ficha…</div>,
 });
 
-export default function ModalRevision({ site, proyecto, usuario, data, onCerrar, onCambio }) {
+// v8.104.0: `onAbrirFormulario` → botón «Abrir formulario» para admin/dueño: entra al formulario de CUALQUIER oficina
+// sin reasignarla (enseñar a un técnico, completar o corregir desde la oficina). No cambia el estado ni el técnico.
+export default function ModalRevision({ site, proyecto, usuario, data, onCerrar, onCambio, onAbrirFormulario }) {
   const [guardando, setGuardando] = useState(false);
   const [devolviendo, setDevolviendo] = useState(false);
   const [nota, setNota] = useState('');
@@ -50,6 +52,12 @@ export default function ModalRevision({ site, proyecto, usuario, data, onCerrar,
             {est?.label}{site.asignado_a_nombre ? ` · ${site.asignado_a_nombre}` : ''}
           </div>
         </div>
+        {puedeRevisar && onAbrirFormulario && site.survey_status !== 'validated' && (
+          <button onClick={() => onAbrirFormulario(site)} disabled={guardando}
+            className="flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-blue-700 hover:bg-blue-600 text-white text-sm font-bold disabled:opacity-50">
+            <ClipboardEdit className="w-4 h-4" /> Abrir formulario
+          </button>
+        )}
         {porRevisar && puedeRevisar && (
           <>
             <button onClick={() => setDevolviendo(true)} disabled={guardando}

@@ -24,7 +24,7 @@ import { Star, Camera, Plus, Trash2, Calculator, X, Mic, Square, MapPin, AlertTr
 import PhotoCapture from './PhotoCapture';
 import MapaPickerModal from '../common/MapaPickerModal';
 import MapaPoligonoModal from '../common/MapaPoligonoModal';
-import { SUPERFICIES, PINTURAS, calcFilaSuperficie, filaDeSuperficie, totalesSuperficies, labelPintura, avisosFila, filaIncompleta } from '../../lib/pinturaCatalogo';
+import { SUPERFICIES, PINTURAS, calcFilaSuperficie, filaDeSuperficie, totalesSuperficies, labelPintura, avisosFila, filaIncompleta, midePorParedes, largosDeFila } from '../../lib/pinturaCatalogo';
 
 // v8.25.28: ¿una opción es "Otro/Otros/Otra/Otras"? (para unificarla con el botón "Otro…").
 const esOpcionOtro = (v) => ['otro', 'otros', 'otra', 'otras'].includes(String(v || '').trim().toLowerCase());
@@ -658,6 +658,91 @@ function SurfacesTableField({ field, value, onChange }) {
     </label>
   );
   const udTxt = (ud) => ud === 'M2' ? 'm²' : ud === 'ML' ? 'ml' : 'und';
+  // v8.105.0: paredes una por una. El técnico mide cada pared y el formulario suma el perímetro;
+  // la altura se pone una sola vez. Escribir «+» (o tocar «+ Pared») abre la siguiente pared.
+  const limpiar = (v) => String(v ?? '').replace(',', '.').replace(/[^0-9.]/g, '');
+  const enfocarPared = (fid, i) => setTimeout(() => {
+    const el = document.querySelector(`input[data-pared="${fid}-${i}"]`);
+    if (el && document.activeElement !== el) el.focus();
+  }, 0);
+  const setLargos = (idx, largos) => setFila(idx, { largos });
+  const cambiarPared = (idx, i, texto) => {
+    const fid = filas[idx].id || idx;
+    const ls = [...largosDeFila(filas[idx])];
+    const partes = String(texto).split('+');
+    if (partes.length > 1) {
+      // «4.2+» o pegar «4.2+3.5+6»: cada trozo es una pared y se salta a la siguiente.
+      const piezas = partes.map(limpiar);
+      // «+» escrito sobre la medida seleccionada: se conserva esa pared y se abre la siguiente.
+      if (piezas[0] === '' && ls[i] != null && ls[i] !== '') piezas[0] = String(ls[i]);
+      ls.splice(i, 1, ...piezas.map(t => (t === '' ? null : t)));
+      setLargos(idx, ls);
+      enfocarPared(fid, i + piezas.length - 1);
+      return;
+    }
+    const t = limpiar(texto);
+    ls[i] = t === '' ? null : t;
+    setLargos(idx, ls);
+  };
+  const agregarPared = (idx) => {
+    const fid = filas[idx].id || idx;
+    const ls = [...largosDeFila(filas[idx]), null];
+    setLargos(idx, ls);
+    enfocarPared(fid, ls.length - 1);
+  };
+  const quitarPared = (idx, i) => {
+    const ls = largosDeFila(filas[idx]).filter((_, k) => k !== i);
+    setLargos(idx, ls.length ? ls : [null]);
+  };
+  const paredes = (idx) => {
+    const f = filas[idx];
+    const fid = f.id || idx;
+    const ls = largosDeFila(f);
+    const n = ls.filter(v => v != null && v !== '' && Number.isFinite(Number(v))).length;
+    return (
+      <div className="col-span-2 sm:col-span-5 min-w-0">
+        <span className="block text-[11px] uppercase tracking-wider text-zinc-400 font-bold mb-1">
+          Largo de cada pared (m){ls.length > 1 ? ` · ${ls.length} paredes` : ''}
+        </span>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {ls.map((v, i) => (
+            <div key={i} className="flex items-center gap-1.5">
+              {i > 0 && <span className="text-zinc-500 font-black text-lg">+</span>}
+              <div className="relative">
+                <input
+                  type="text" inputMode="decimal" enterKeyHint="next" autoComplete="off" data-sup-num="" data-pared={`${fid}-${i}`}
+                  aria-label={`Pared ${i + 1} (m)`}
+                  value={v ?? ''}
+                  onKeyDown={saltar}
+                  onFocus={e => e.target.select()}
+                  onChange={e => cambiarPared(idx, i, e.target.value)}
+                  onBlur={() => {
+                    const cur = largosDeFila(filas[idx]);
+                    const x = cur[i];
+                    if (x != null && x !== '' && Number.isFinite(Number(x)) && typeof x !== 'number') {
+                      const c = [...cur]; c[i] = Number(x); setLargos(idx, c);
+                    }
+                  }}
+                  className="w-24 bg-zinc-950 border-2 border-zinc-800 focus:border-red-600 outline-none px-2 py-3 text-lg font-bold text-center tabular-nums text-white rounded-card"
+                />
+                {ls.length > 1 && (
+                  <button type="button" onClick={() => quitarPared(idx, i)} aria-label={`Quitar pared ${i + 1}`}
+                    className="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-zinc-800 border border-zinc-700 text-zinc-300 hover:text-red-400 text-xs font-black leading-none">×</button>
+                )}
+              </div>
+            </div>
+          ))}
+          <button type="button" onClick={() => agregarPared(idx)}
+            className="px-3 py-3 rounded-card text-sm font-bold border-2 border-dashed border-zinc-700 text-zinc-300 hover:border-red-600 hover:text-red-400 flex items-center gap-1">
+            <Plus className="w-4 h-4" /> Pared
+          </button>
+          {n > 1 && f.largo_m != null && (
+            <span className="ml-1 text-base font-black tabular-nums text-white">= {Number(f.largo_m).toFixed(2)} m</span>
+          )}
+        </div>
+      </div>
+    );
+  };
 
   return (
     <div>
@@ -694,7 +779,7 @@ function SurfacesTableField({ field, value, onChange }) {
                 <>{numero(idx, 'largo_m', 'Largo (m)')}{numero(idx, 'cantidad', 'Cant. (veces)')}</>
               ) : (
                 <>
-                  {numero(idx, 'largo_m', esTecho(f.superficie) ? 'Largo (m)' : 'Perímetro / largo (m)')}
+                  {midePorParedes(f) ? paredes(idx) : numero(idx, 'largo_m', 'Largo (m)')}
                   {numero(idx, 'alto_m', esTecho(f.superficie) ? 'Ancho (m)' : 'Altura (m)')}
                   {numero(idx, 'cantidad', 'Cant. (veces)')}
                   {numero(idx, 'vanos_m2', 'Vanos a descontar (m²)')}

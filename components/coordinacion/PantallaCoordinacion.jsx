@@ -448,6 +448,8 @@ export default function PantallaCoordinacion({ usuario, data, onVolver }) {
               <SeccionAtencion titulo="No se pudo" ayuda="El técnico no pudo levantar. Hay que reprogramar." lista={bandeja.noPudo} color="text-orange-400"
                 onReprogramar={reprogramar} onVer={setRevisando}
                 detalle={(s) => [labelNoPudo(s.no_pudo_motivo), s.no_pudo_nota].filter(Boolean).join(' — ')} />
+              <SeccionAtencion titulo="Incompletas" ayuda="La empezaron y se quedó a medias: el día ya pasó sin terminarla. Hay que volver a completarla." lista={bandeja.incompletas} color="text-amber-500"
+                onReprogramar={reprogramar} onVer={setRevisando} />
               <SeccionAtencion titulo="Falta info" ayuda="Se cerró con jardín o techo pendiente." lista={bandeja.faltaInfo} color="text-red-400"
                 onReprogramar={reprogramar} onVer={setRevisando} />
               <SeccionAtencion titulo="Devueltas sin corregir" lista={bandeja.devueltas} color="text-pink-400"

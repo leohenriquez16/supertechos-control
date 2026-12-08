@@ -26,6 +26,12 @@ t('falta info (jardín o techo pendiente)', estadoOficina(S({ survey_status: 'mi
 t('devuelta por Edwin/Leo', estadoOficina(S({ survey_status: 'missing_info', devuelto_at: '2026-11-20T10:00:00Z' })) === 'devuelta');
 t('no se pudo (sigue abierta)', estadoOficina(S({ survey_status: 'coordinated', asignado_a_id: 'p1', visita_fecha: '2026-11-20', no_pudo_at: 'x' })) === 'no_pudo');
 t('no se pudo pero ya está en proceso: en proceso', estadoOficina(S({ survey_status: 'in_progress', no_pudo_at: 'x' })) === 'en_sitio');
+// v8.105.1 Incompleta: empezada y el día de la visita ya pasó
+t('empezada hoy: en proceso', estadoOficina(S({ survey_status: 'in_progress', asignado_a_id: 'p1', visita_fecha: '2026-12-08' }), '2026-12-08') === 'en_sitio');
+t('empezada ayer y sin terminar: incompleta', estadoOficina(S({ survey_status: 'in_progress', asignado_a_id: 'p1', visita_fecha: '2026-12-07' }), '2026-12-08') === 'incompleta');
+t('incompleta: botón Completar', accionTecnico(S({ survey_status: 'in_progress', visita_fecha: '2026-12-01' })).label === 'Completar');
+t('incompleta va a «para completar» del técnico, no a atrasadas', (() => { const m = oficinasDeHoy([S({ id: 'i', survey_status: 'in_progress', asignado_a_id: 'p1', visita_fecha: '2026-12-07' })], 'p1', '2026-12-08'); return m.corregir.map(s => s.id).join() === 'i' && m.atrasadas.length === 0; })());
+t('incompleta en su propia bandeja', (() => { const b = bandejaAtencion([S({ id: 'i', survey_status: 'in_progress', asignado_a_id: 'p1', visita_fecha: '2026-12-07', latitude: 1, longitude: 1 })], '2026-12-08'); return b.incompletas.map(s => s.id).join() === 'i' && b.atrasadas.length === 0 && totalAtencion(b) === 1; })());
 t('todo estado tiene etiqueta y color', ['sin_asignar', 'programada', 'confirmada', 'no_pudo', 'en_sitio', 'falta_info', 'devuelta', 'por_revisar', 'validada'].every(k => ESTADO_OFICINA[k]?.label && ESTADO_OFICINA[k]?.color));
 t('levantada = por revisar o validada', levantada(S({ survey_status: 'completed' })) && levantada(S({ survey_status: 'validated' })) && !levantada(S({ survey_status: 'missing_info' })));
 

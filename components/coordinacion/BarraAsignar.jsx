@@ -33,7 +33,7 @@ export default function BarraAsignar({ seleccionadas = [], todas = [], tecnicos 
   const persona = opciones.find((t) => t.id === personaId);
   // Carga del técnico ese día sin contar las que se están moviendo.
   const carga = personaId && fecha ? cargaDelDia(todas.filter((s) => !ids.has(s.id)), personaId, fecha) : 0;
-  const yaLevantadas = seleccionadas.filter((s) => ['en_sitio', 'falta_info', 'devuelta', 'por_revisar', 'validada'].includes(estadoOficina(s))).length;
+  const yaLevantadas = seleccionadas.filter((s) => ['en_sitio', 'incompleta', 'falta_info', 'devuelta', 'por_revisar', 'validada'].includes(estadoOficina(s))).length;
   const conTecnico = seleccionadas.filter((s) => s.asignado_a_id);
 
   const correr = async (fn) => {

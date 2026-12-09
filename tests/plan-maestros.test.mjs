@@ -29,7 +29,7 @@ t('parada no ocupa', m2.paradas.length === 1 && m2.enCurso.length === 0);
 t('planificada vencida arranca hoy y se marca', m2.cola[0].vencida && m2.cola[0].ini === H);
 t('por asignar sin Sites', out.porAsignar.length === 1 && out.porAsignar[0].p.id === 'n' && out.porAsignar[0].diasEsperando === 40);
 t('Sites aparte', out.sites.length === 1);
-t('orden: se libera primero arriba', out.maestros[0].id === 'm2');
+t('orden: el más cargado arriba', out.maestros[0].id === 'm1' && out.maestros.at(-1).id === 'm2');
 // choque falso: plan en feriado y el maestro libre el primer hábil después
 const pc = planificarMaestros({ proyectos: [{ id: 'q', estado: 'planificado', maestroId: 'm1', fechaEstimadaInicio: '2026-12-24', areas: [{ id: 'a', m2: 75, sistemaId: 's' }] }], reportes: reps, personal, hoy: '2026-12-23', avanceDe: () => 0 });
 t('plan en feriado no es choque', !pc.maestros.find(m => m.id === 'm1').cola[0].choque);

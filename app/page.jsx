@@ -115,7 +115,7 @@ const VistaRutas = cargarVista(() => import('../components/logistica/VistaRutas'
 import InicioChofer from '../components/logistica/InicioChofer'; // v8.29.0
 import TarjetaRutaHoy from '../components/logistica/TarjetaRutaHoy'; // rutas-chofer
 const TabCambios = cargarVista(() => import('../components/cambios/TabCambios'), CargandoVista); // v8.30.0
-const PlanObras = cargarVista(() => import('../components/planificacion/PlanObras'), CargandoVista); // v8.30.1
+const PlanObras = cargarVista(() => import('../components/planificacion/PlanMaestros'), CargandoVista); // v8.107.0: plan por maestro (antes PlanObras v8.30.1)
 const DondeEstaGente = cargarVista(() => import('../components/planificacion/DondeEstaGente'), CargandoVista); // v8.64.0
 // v8.65.1: correo inmediato por cada avance apagado — se reestructura; el resumen diario sigue.
 const CORREO_POR_AVANCE = false;

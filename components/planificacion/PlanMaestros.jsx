@@ -1,0 +1,219 @@
+'use client';
+
+// v8.107.0: Plan por maestro (reemplaza el Plan de Obras por obra, que no se usaba: 1 de 135
+// obras activas tenía fecha de entrega). Una fila por maestro: lo que tiene en ejecución con su
+// fin estimado (m² pendientes ÷ ritmo real del sistema), su cola con la fecha de inicio que le
+// toca, y «Libre desde». A la derecha, las aprobadas sin maestro (más viejas arriba): se asignan
+// y la fecha estimada de inicio se llena sola — esa es la que se le comunica al cliente.
+// Cálculo en lib/helpers/planMaestros.js.
+
+import React, { useMemo, useState } from 'react';
+import { ArrowLeft, Calendar, X, Save, ChevronDown, ChevronRight } from 'lucide-react';
+import * as db from '../../lib/db';
+import { calcAvanceProyecto } from '../../lib/helpers/calculos';
+import { hoyRD, fechaCorta } from '../../lib/helpers/fechaInicioObra';
+import { planificarMaestros, inicioSiAsigno, finHabil, diasEntre, sumarDias, FACTOR_RITMO } from '../../lib/helpers/planMaestros';
+
+const SEMANAS = 8;
+const lunesDe = (f) => { const d = new Date(f + 'T12:00:00Z'); return sumarDias(f, -((d.getUTCDay() + 6) % 7)); };
+const fmtM2 = (n) => Math.round(n).toLocaleString('es-DO');
+
+export default function PlanMaestros({ usuario, data, onVolver, onVerProyecto, onRecargar }) {
+  const hoy = hoyRD();
+  const [desde, setDesde] = useState(lunesDe(hoy));
+  const [asignando, setAsignando] = useState(null); // { p, maestroId }
+  const [guardando, setGuardando] = useState(false);
+  const [verSites, setVerSites] = useState(false);
+  const [verParadas, setVerParadas] = useState(false);
+  const [arrastrando, setArrastrando] = useState(null);
+
+  const plan = useMemo(() => planificarMaestros({
+    proyectos: data.proyectos || [], reportes: data.reportes || [], personal: data.personal || [], hoy,
+    avanceDe: (p) => {
+      const s = data.sistemas?.[p.sistema];
+      try { return s ? calcAvanceProyecto(p, data.reportes || [], s, data.sistemas).porcentaje : 0; } catch { return 0; }
+    },
+  }), [data.proyectos, data.reportes, data.personal, data.sistemas, hoy]);
+
+  const total = SEMANAS * 7;
+  const semanas = Array.from({ length: SEMANAS }, (_, i) => sumarDias(desde, i * 7));
+  const pos = (ini, fin) => {
+    const a = Math.max(0, diasEntre(desde, ini)), b = Math.min(total, diasEntre(desde, fin) + 1);
+    if (b <= 0 || a >= total) return null;
+    return { left: `${(a / total) * 100}%`, width: `${Math.max(1.2, ((b - a) / total) * 100)}%` };
+  };
+  const hoyPct = (diasEntre(desde, hoy) / total) * 100;
+  const nombreObra = (p) => p.cliente || p.nombre || p.referenciaOdoo;
+  const paradasTot = plan.maestros.reduce((s, m) => s + m.paradas.length, 0);
+  const maestroSel = asignando ? plan.maestros.find(m => m.id === asignando.maestroId) : null;
+  const iniSel = maestroSel ? inicioSiAsigno(maestroSel, asignando.p, hoy) : null;
+  const finSel = maestroSel ? finHabil(iniSel, asignando.dias || 1) : null;
+
+  const guardar = async () => {
+    if (!maestroSel) { alert('Escoge el maestro.'); return; }
+    setGuardando(true);
+    try {
+      await db.actualizarProyecto({ ...asignando.p, maestroId: maestroSel.id, fechaEstimadaInicio: iniSel });
+      setAsignando(null);
+      await onRecargar?.();
+    } catch (e) { alert('Error: ' + (e?.message || e)); }
+    setGuardando(false);
+  };
+
+  const abrirAsignar = (item, maestroId = '') => setAsignando({ p: item.p, dias: item.dias, maestroId });
+
+  const TarjetaCola = ({ item }) => (
+    <button draggable onDragStart={() => setArrastrando(item)} onDragEnd={() => setArrastrando(null)}
+      onClick={() => abrirAsignar(item)}
+      className="w-full text-left bg-zinc-950 border border-zinc-800 hover:border-blue-500 rounded-card px-2.5 py-1.5">
+      <div className="text-[10px] font-mono text-zinc-500">{item.p.referenciaOdoo}</div>
+      <div className="text-xs font-bold truncate">{nombreObra(item.p)}</div>
+      <div className={`text-[10px] tabular-nums ${item.diasEsperando > 30 ? 'text-red-400' : item.diasEsperando > 15 ? 'text-amber-400' : 'text-zinc-500'}`}>
+        {item.diasEsperando} días esperando · {fmtM2(item.m2Pendientes)} m² · ~{item.dias} día{item.dias === 1 ? '' : 's'}
+      </div>
+    </button>
+  );
+
+  return (
+    <div className="p-4 md:p-6 space-y-4">
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <div className="flex items-center gap-2">
+          {onVolver && <button onClick={onVolver} className="text-zinc-500 hover:text-white"><ArrowLeft className="w-4 h-4" /></button>}
+          <div>
+            <h1 className="text-2xl font-black flex items-center gap-2"><Calendar className="w-6 h-6 text-blue-400" /> Plan por maestro</h1>
+            <div className="text-[11px] text-zinc-500">Cuándo se libera cada maestro y cuándo arranca cada obra · fechas estimadas</div>
+          </div>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <button onClick={() => setDesde(sumarDias(desde, -28))} className="border border-zinc-700 hover:border-blue-500 text-zinc-300 text-xs font-bold px-3 py-1.5 rounded-card">← 4 sem</button>
+          <button onClick={() => setDesde(lunesDe(hoy))} className="border border-zinc-700 hover:border-blue-500 text-zinc-300 text-xs font-bold px-3 py-1.5 rounded-card">Hoy</button>
+          <button onClick={() => setDesde(sumarDias(desde, 28))} className="border border-zinc-700 hover:border-blue-500 text-zinc-300 text-xs font-bold px-3 py-1.5 rounded-card">4 sem →</button>
+        </div>
+      </div>
+
+      <div className="flex gap-4 items-start flex-col xl:flex-row">
+        {/* Línea de tiempo por maestro */}
+        <div className="flex-1 min-w-0 bg-zinc-900 border border-zinc-800 rounded-card p-3 overflow-x-auto">
+          <div className="min-w-[760px]">
+            <div className="flex border-b border-zinc-800 pb-1 mb-1">
+              <div className="w-[170px] shrink-0 text-[10px] text-zinc-500 font-bold uppercase">Maestro</div>
+              <div className="flex-1 flex">
+                {semanas.map(s => <div key={s} className="text-[10px] text-zinc-500 font-bold" style={{ width: `${100 / SEMANAS}%` }}>{fechaCorta(s, hoy)}</div>)}
+              </div>
+            </div>
+            {plan.maestros.map(m => {
+              const atrasado = m.cola.some(c => c.vencida || c.choque);
+              const libreHoy = m.libreDesde <= hoy;
+              return (
+                <div key={m.id} className={`flex items-stretch border-b border-zinc-800/60 ${arrastrando ? 'hover:bg-blue-950/40' : ''}`}
+                  onDragOver={e => { if (arrastrando) e.preventDefault(); }}
+                  onDrop={e => { e.preventDefault(); if (arrastrando) abrirAsignar(arrastrando, m.id); setArrastrando(null); }}>
+                  <div className="w-[170px] shrink-0 py-1.5 pr-2">
+                    <div className="text-xs font-bold truncate">{m.nombre}</div>
+                    <div className={`text-[10px] tabular-nums ${atrasado ? 'text-red-400 font-bold' : libreHoy ? 'text-green-400' : 'text-zinc-500'}`}>
+                      {atrasado ? 'Atrasado · ' : ''}{libreHoy ? 'Libre hoy' : `Libre ${fechaCorta(m.libreDesde, hoy)}`}
+                    </div>
+                    {m.paradas.length > 0 && <div className="text-[10px] text-amber-400" title={m.paradas.map(p => p.referenciaOdoo).join(', ')}>⏸ {m.paradas.length} parada{m.paradas.length === 1 ? '' : 's'}</div>}
+                  </div>
+                  <div className="flex-1 relative min-h-[44px]">
+                    {hoyPct >= 0 && hoyPct <= 100 && <div className="absolute top-0 bottom-0 w-px bg-red-500/60 z-10" style={{ left: `${hoyPct}%` }} />}
+                    {m.enCurso.map(c => { const s = pos(c.ini, c.fin); return s && (
+                      <button key={c.p.id} onClick={() => onVerProyecto?.(c.p)} style={s}
+                        title={`${c.p.referenciaOdoo} ${nombreObra(c.p)} · ${Math.round(c.pct)}% · faltan ${fmtM2(c.m2Pendientes)} m² · fin estimado ${fechaCorta(c.fin, hoy)}`}
+                        className="absolute top-1.5 h-[30px] rounded-card bg-blue-600/80 border border-blue-400 text-white text-[10px] font-bold px-1.5 text-left truncate hover:brightness-125">
+                        {c.p.referenciaOdoo} · {Math.round(c.pct)}% · fin {fechaCorta(c.fin, hoy)}
+                      </button>); })}
+                    {m.cola.map(c => { const s = pos(c.ini, c.fin); return s && (
+                      <button key={c.p.id} onClick={() => onVerProyecto?.(c.p)} style={s}
+                        title={`${c.p.referenciaOdoo} ${nombreObra(c.p)} · ${fmtM2(c.m2Pendientes)} m² · inicio estimado ${fechaCorta(c.ini, hoy)}${c.choque ? ` · tenía fecha ${fechaCorta(c.plan, hoy)} pero el maestro no se libera hasta entonces` : ''}${c.vencida ? ` · su fecha (${fechaCorta(c.plan, hoy)}) ya pasó` : ''}`}
+                        className={`absolute top-1.5 h-[30px] rounded-card border border-dashed text-[10px] font-bold px-1.5 text-left truncate hover:brightness-125 ${c.vencida || c.choque ? 'border-red-500 bg-red-950/50 text-red-300' : 'border-zinc-500 bg-zinc-800/60 text-zinc-200'}`}>
+                        {c.p.referenciaOdoo} · {fechaCorta(c.ini, hoy)}
+                      </button>); })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          <div className="flex items-center gap-3 flex-wrap text-[10px] text-zinc-500 mt-2">
+            <span><span className="inline-block w-3 h-3 rounded-sm bg-blue-600/80 align-middle mr-1" />En ejecución (fin estimado)</span>
+            <span><span className="inline-block w-3 h-3 rounded-sm border border-dashed border-zinc-500 align-middle mr-1" />En cola (inicio estimado)</span>
+            <span><span className="inline-block w-3 h-3 rounded-sm border border-dashed border-red-500 bg-red-950/50 align-middle mr-1" />Vencida o choca</span>
+            <span className="ml-auto">Ritmo: mediana real de cada sistema (últimos 6 meses) × {FACTOR_RITMO} · lunes a sábado · las paradas no ocupan</span>
+          </div>
+        </div>
+
+        {/* Por asignar */}
+        <div className="w-full xl:w-[290px] shrink-0 space-y-3">
+          <div className="bg-zinc-900 border border-zinc-800 rounded-card p-3">
+            <div className="text-[11px] tracking-widest uppercase font-bold text-amber-400 mb-1">Por asignar ({plan.porAsignar.length})</div>
+            <div className="text-[10px] text-zinc-500 mb-2">Las más viejas arriba. Arrástrala a un maestro o tócala para asignar.</div>
+            <div className="space-y-1.5">
+              {plan.porAsignar.length === 0 && <div className="text-xs text-zinc-500">Nada por asignar.</div>}
+              {plan.porAsignar.map(item => <TarjetaCola key={item.p.id} item={item} />)}
+            </div>
+          </div>
+          {plan.sites.length > 0 && (
+            <div className="bg-zinc-900 border border-zinc-800 rounded-card p-3">
+              <button onClick={() => setVerSites(v => !v)} className="w-full flex items-center justify-between text-[11px] tracking-widest uppercase font-bold text-zinc-300">
+                <span>Sites ({plan.sites.length}) · {fmtM2(plan.sites.reduce((s, x) => s + x.m2Pendientes, 0))} m²</span>
+                {verSites ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+              </button>
+              <div className="text-[10px] text-zinc-500 mt-1">Se programan en bloque desde Programas; aquí se pueden asignar una a una.</div>
+              {verSites && <div className="space-y-1.5 mt-2">{plan.sites.map(item => <TarjetaCola key={item.p.id} item={item} />)}</div>}
+            </div>
+          )}
+          {paradasTot > 0 && (
+            <div className="bg-zinc-900 border border-amber-800/50 rounded-card p-3">
+              <button onClick={() => setVerParadas(v => !v)} className="w-full flex items-center justify-between text-[11px] tracking-widest uppercase font-bold text-amber-400">
+                <span>⏸ Paradas ({paradasTot})</span>
+                {verParadas ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+              </button>
+              <div className="text-[10px] text-zinc-500 mt-1">No ocupan al maestro en el plan. Para que cuenten, ponles fecha de reanudación o ciérralas.</div>
+              {verParadas && (
+                <div className="space-y-1 mt-2">
+                  {plan.maestros.flatMap(m => m.paradas.map(p => (
+                    <button key={p.id} onClick={() => onVerProyecto?.(p)} className="w-full text-left text-[11px] text-zinc-300 hover:text-white truncate">
+                      <span className="font-mono text-zinc-500">{p.referenciaOdoo}</span> {nombreObra(p)} <span className="text-zinc-500">· {m.nombre.split(' ')[0]}</span>
+                    </button>
+                  )))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Asignar maestro */}
+      {asignando && (
+        <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4" onClick={() => setAsignando(null)}>
+          <div className="bg-zinc-900 border-2 border-blue-600 rounded-card p-4 w-full max-w-sm space-y-3" onClick={e => e.stopPropagation()}>
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-[10px] font-mono text-zinc-500">{asignando.p.referenciaOdoo}</div>
+                <div className="text-sm font-black truncate">{nombreObra(asignando.p)}</div>
+              </div>
+              <button onClick={() => setAsignando(null)} className="text-zinc-500 hover:text-white"><X className="w-4 h-4" /></button>
+            </div>
+            <label className="text-[11px] text-zinc-400 block">Maestro
+              <select value={asignando.maestroId} onChange={e => setAsignando({ ...asignando, maestroId: e.target.value })}
+                className="w-full bg-zinc-950 border border-zinc-700 rounded-card px-2 py-2 text-sm mt-1">
+                <option value="">— Escoge —</option>
+                {plan.maestros.map(m => <option key={m.id} value={m.id}>{m.nombre} · {m.libreDesde <= hoy ? 'libre hoy' : `libre ${fechaCorta(m.libreDesde, hoy)}`}</option>)}
+              </select>
+            </label>
+            {maestroSel && (
+              <div className="bg-zinc-950 border border-zinc-800 rounded-card p-2.5 text-xs space-y-0.5">
+                <div>Inicio estimado: <span className="font-bold text-sky-400">{fechaCorta(iniSel, hoy)}</span></div>
+                <div className="text-zinc-500">Terminaría aprox. el {fechaCorta(finSel, hoy)} (~{asignando.dias || 1} día{(asignando.dias || 1) === 1 ? '' : 's'} de trabajo)</div>
+                <div className="text-zinc-500">Queda guardada como fecha estimada de inicio de la obra.</div>
+              </div>
+            )}
+            <button onClick={guardar} disabled={guardando || !maestroSel} className="w-full bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-xs font-black uppercase py-2.5 rounded-card flex items-center justify-center gap-1.5">
+              <Save className="w-3.5 h-3.5" /> {guardando ? 'Guardando…' : 'Asignar'}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

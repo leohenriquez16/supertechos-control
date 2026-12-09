@@ -44,6 +44,14 @@ export default function PlanMaestros({ usuario, data, onVolver, onVerProyecto, o
   };
   const hoyPct = (diasEntre(desde, hoy) / total) * 100;
   const nombreObra = (p) => p.cliente || p.nombre || p.referenciaOdoo;
+  const refObra = (p) => p.referenciaProyecto || (p.nombre && p.nombre !== p.cliente ? p.nombre : '');
+  // v8.107.0: la barra dice qué obra es — ref + cliente arriba, ref de la obra y dato abajo
+  const Etiqueta = ({ p, dato }) => (
+    <span className="block leading-[13px]">
+      <span className="block truncate"><span className="font-mono opacity-80">{p.referenciaOdoo}</span> · {nombreObra(p)}</span>
+      <span className="block truncate font-normal opacity-80">{[refObra(p), dato].filter(Boolean).join(' · ')}</span>
+    </span>
+  );
   const paradasTot = plan.maestros.reduce((s, m) => s + m.paradas.length, 0);
   const maestroSel = asignando ? plan.maestros.find(m => m.id === asignando.maestroId) : null;
   const iniSel = maestroSel ? inicioSiAsigno(maestroSel, asignando.p, hoy) : null;
@@ -68,6 +76,7 @@ export default function PlanMaestros({ usuario, data, onVolver, onVerProyecto, o
       className="w-full text-left bg-zinc-950 border border-zinc-800 hover:border-blue-500 rounded-card px-2.5 py-1.5">
       <div className="text-[10px] font-mono text-zinc-500">{item.p.referenciaOdoo}</div>
       <div className="text-xs font-bold truncate">{nombreObra(item.p)}</div>
+      {refObra(item.p) && <div className="text-[10px] text-zinc-400 truncate">{refObra(item.p)}</div>}
       <div className={`text-[10px] tabular-nums ${item.diasEsperando > 30 ? 'text-red-400' : item.diasEsperando > 15 ? 'text-amber-400' : 'text-zinc-500'}`}>
         {item.diasEsperando} días esperando · {fmtM2(item.m2Pendientes)} m² · ~{item.dias} día{item.dias === 1 ? '' : 's'}
       </div>
@@ -115,19 +124,19 @@ export default function PlanMaestros({ usuario, data, onVolver, onVerProyecto, o
                     </div>
                     {m.paradas.length > 0 && <div className="text-[10px] text-amber-400" title={m.paradas.map(p => p.referenciaOdoo).join(', ')}>⏸ {m.paradas.length} parada{m.paradas.length === 1 ? '' : 's'}</div>}
                   </div>
-                  <div className="flex-1 relative min-h-[44px]">
+                  <div className="flex-1 relative min-h-[48px]">
                     {hoyPct >= 0 && hoyPct <= 100 && <div className="absolute top-0 bottom-0 w-px bg-red-500/60 z-10" style={{ left: `${hoyPct}%` }} />}
                     {m.enCurso.map(c => { const s = pos(c.ini, c.fin); return s && (
                       <button key={c.p.id} onClick={() => onVerProyecto?.(c.p)} style={s}
                         title={`${c.p.referenciaOdoo} ${nombreObra(c.p)} · ${Math.round(c.pct)}% · faltan ${fmtM2(c.m2Pendientes)} m² · fin estimado ${fechaCorta(c.fin, hoy)}`}
-                        className="absolute top-1.5 h-[30px] rounded-card bg-blue-600/80 border border-blue-400 text-white text-[10px] font-bold px-1.5 text-left truncate hover:brightness-125">
-                        {c.p.referenciaOdoo} · {Math.round(c.pct)}% · fin {fechaCorta(c.fin, hoy)}
+                        className="absolute top-1.5 h-[34px] rounded-card bg-blue-600/80 border border-blue-400 text-white text-[10px] font-bold px-1.5 text-left overflow-hidden hover:brightness-125">
+                        <Etiqueta p={c.p} dato={`${Math.round(c.pct)}% · fin ${fechaCorta(c.fin, hoy)}`} />
                       </button>); })}
                     {m.cola.map(c => { const s = pos(c.ini, c.fin); return s && (
                       <button key={c.p.id} onClick={() => onVerProyecto?.(c.p)} style={s}
                         title={`${c.p.referenciaOdoo} ${nombreObra(c.p)} · ${fmtM2(c.m2Pendientes)} m² · inicio estimado ${fechaCorta(c.ini, hoy)}${c.choque ? ` · tenía fecha ${fechaCorta(c.plan, hoy)} pero el maestro no se libera hasta entonces` : ''}${c.vencida ? ` · su fecha (${fechaCorta(c.plan, hoy)}) ya pasó` : ''}`}
-                        className={`absolute top-1.5 h-[30px] rounded-card border border-dashed text-[10px] font-bold px-1.5 text-left truncate hover:brightness-125 ${c.vencida || c.choque ? 'border-red-500 bg-red-950/50 text-red-300' : 'border-zinc-500 bg-zinc-800/60 text-zinc-200'}`}>
-                        {c.p.referenciaOdoo} · {fechaCorta(c.ini, hoy)}
+                        className={`absolute top-1.5 h-[34px] rounded-card border border-dashed text-[10px] font-bold px-1.5 text-left overflow-hidden hover:brightness-125 ${c.vencida || c.choque ? 'border-red-500 bg-red-950/50 text-red-300' : 'border-zinc-500 bg-zinc-800/60 text-zinc-200'}`}>
+                        <Etiqueta p={c.p} dato={`inicia ${fechaCorta(c.ini, hoy)}`} />
                       </button>); })}
                   </div>
                 </div>
@@ -173,7 +182,7 @@ export default function PlanMaestros({ usuario, data, onVolver, onVerProyecto, o
                 <div className="space-y-1 mt-2">
                   {plan.maestros.flatMap(m => m.paradas.map(p => (
                     <button key={p.id} onClick={() => onVerProyecto?.(p)} className="w-full text-left text-[11px] text-zinc-300 hover:text-white truncate">
-                      <span className="font-mono text-zinc-500">{p.referenciaOdoo}</span> {nombreObra(p)} <span className="text-zinc-500">· {m.nombre.split(' ')[0]}</span>
+                      <span className="font-mono text-zinc-500">{p.referenciaOdoo}</span> {nombreObra(p)}{refObra(p) ? ` · ${refObra(p)}` : ''} <span className="text-zinc-500">· {m.nombre.split(' ')[0]}</span>
                     </button>
                   )))}
                 </div>
@@ -191,6 +200,7 @@ export default function PlanMaestros({ usuario, data, onVolver, onVerProyecto, o
               <div className="min-w-0">
                 <div className="text-[10px] font-mono text-zinc-500">{asignando.p.referenciaOdoo}</div>
                 <div className="text-sm font-black truncate">{nombreObra(asignando.p)}</div>
+                {refObra(asignando.p) && <div className="text-[11px] text-zinc-400 truncate">{refObra(asignando.p)}</div>}
               </div>
               <button onClick={() => setAsignando(null)} className="text-zinc-500 hover:text-white"><X className="w-4 h-4" /></button>
             </div>

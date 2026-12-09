@@ -17,6 +17,7 @@ import { listaParaArrancar } from '../../lib/helpers/listaArranque';
 import { fechaInicioObra } from '../../lib/helpers/fechaInicioObra';
 import { useFuentesArranque, fuentesDe } from '../../lib/hooks/useFuentesArranque';
 import ArranqueIconos from '../common/ArranqueIconos';
+import { FAMILIAS, CORTO, familiasDeObra, experienciaMaestros, aptitud, especialidades } from '../../lib/helpers/familiasSistema';
 
 const DIAS_SEM = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
 const MESES_L = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
@@ -56,18 +57,32 @@ export default function PlanMaestros({ usuario, data, onVolver, onVerProyecto, o
   const fuentes = useFuentesArranque(data.proyectos);
   const arranqueDe = (p) => listaParaArrancar(p, fuentesDe(fuentes, p), fechaInicioObra(p, hoy), hoy);
 
+  // v8.109.0: experiencia de cada maestro por familia (del historial de obras)
+  const exp = useMemo(() => experienciaMaestros(data.proyectos || [], data.sistemas || {}), [data.proyectos, data.sistemas]);
   // v8.108.0: capacidad contra demanda
   const resumen = useMemo(() => {
     const activos = plan.maestros.filter(m => m.activo);
     const fin4 = sumarDias(hoy, 27);
     let habiles4 = 0; for (let i = 0; i < 28; i++) if (esLaborable(sumarDias(hoy, i))) habiles4++;
     let ocupados = 0;
+    const ocupDe = {};
     for (const m of activos) {
+      let o = 0;
       for (const b of [...m.enCurso, ...m.cola]) {
         const a = b.ini > hoy ? b.ini : hoy, z = b.fin < fin4 ? b.fin : fin4;
-        for (let d = a; d <= z; d = sumarDias(d, 1)) if (esLaborable(d)) ocupados++;
+        for (let d = a; d <= z; d = sumarDias(d, 1)) if (esLaborable(d)) o++;
       }
+      ocupDe[m.id] = Math.min(o, habiles4); ocupados += ocupDe[m.id];
     }
+    // v8.109.0: por familia — la ocupación global esconde si sobra gente de una familia y falta de otra
+    const porFamilia = Object.keys(FAMILIAS).map(f => {
+      const aptos = activos.filter(m => (exp[m.id] || {})[f] > 0);
+      const cola = plan.porAsignar.filter(x => familiasDeObra(x.p, data.sistemas).includes(f));
+      const dias = cola.reduce((s, x) => s + x.dias, 0);
+      const ocup = aptos.length ? Math.round(aptos.reduce((s, m) => s + ocupDe[m.id], 0) / (aptos.length * habiles4) * 100) : null;
+      const libres = aptos.filter(m => !m.enCurso.length && !m.cola.length);
+      return { f, aptos, ocup, obras: cola.length, dias, semanas: aptos.length ? dias / aptos.length / 6 : null, libres };
+    }).filter(r => r.aptos.length || r.obras);
     const libresSinObra = activos.filter(m => !m.enCurso.length && !m.cola.length);
     const diasPorAsignar = plan.porAsignar.reduce((s, x) => s + x.dias, 0);
     const m2PorAsignar = plan.porAsignar.reduce((s, x) => s + x.m2Pendientes, 0);
@@ -75,9 +90,9 @@ export default function PlanMaestros({ usuario, data, onVolver, onVerProyecto, o
     return {
       ocupacion: Math.round((ocupados / Math.max(1, habiles4 * n)) * 100),
       libresSinObra, diasPorAsignar, m2PorAsignar,
-      semanasCola: diasPorAsignar / n / 6, nActivos: activos.length,
+      semanasCola: diasPorAsignar / n / 6, nActivos: activos.length, porFamilia,
     };
-  }, [plan, hoy]);
+  }, [plan, hoy, exp, data.sistemas]);
   const textoArranque = (p) => { const a = arranqueDe(p); return !a ? '' : a.lista ? ' · ✅ lista' : a.bloqueada ? ` · 🚫 falta ${a.faltan.map(i => i.k).join(' y ')}` : ` · ${a.listos}/${a.total} listo`; };
   const bloqueadas = fuentes ? (data.proyectos || []).filter(p => !p.archivado && arranqueDe(p)?.bloqueada) : null;
 
@@ -132,6 +147,7 @@ export default function PlanMaestros({ usuario, data, onVolver, onVerProyecto, o
       <div className="text-[10px] font-mono text-zinc-500">{item.p.referenciaOdoo}</div>
       <div className="text-xs font-bold truncate">{nombreObra(item.p)}</div>
       {refObra(item.p) && <div className="text-[10px] text-zinc-400 truncate">{refObra(item.p)}</div>}
+      {familiasDeObra(item.p, data.sistemas).length > 0 && <div className="text-[10px] text-sky-300/80 truncate">{familiasDeObra(item.p, data.sistemas).map(f => FAMILIAS[f]).join(' + ')}</div>}
       {arranqueDe(item.p) && <ArranqueIconos a={arranqueDe(item.p)} className="!mt-0.5" />}
       <div className={`text-[10px] tabular-nums ${item.diasEsperando > 30 ? 'text-red-400' : item.diasEsperando > 15 ? 'text-amber-400' : 'text-zinc-500'}`}>
         {item.diasEsperando} días esperando · {fmtM2(item.m2Pendientes)} m² · ~{item.dias} día{item.dias === 1 ? '' : 's'}
@@ -171,18 +187,48 @@ export default function PlanMaestros({ usuario, data, onVolver, onVerProyecto, o
         <div className={`bg-zinc-900 border rounded-card px-3 py-2 ${resumen.libresSinObra.length ? 'border-amber-600/60' : 'border-zinc-800'}`} title={resumen.libresSinObra.map(m => m.nombre).join('\n')}>
           <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-bold">Maestros sin obra</div>
           <div className={`text-lg font-black tabular-nums ${resumen.libresSinObra.length ? 'text-amber-400' : ''}`}>{resumen.libresSinObra.length}</div>
-          <div className="text-[10px] text-zinc-500 truncate">{resumen.libresSinObra.length ? resumen.libresSinObra.map(m => m.nombre.split(' ')[0]).join(', ') : 'Todos tienen obra'}</div>
+          <div className="text-[10px] text-zinc-500 truncate">{resumen.libresSinObra.length ? resumen.libresSinObra.map(m => `${m.nombre.split(' ')[0]}${especialidades(exp, m.id).length ? ' · ' + especialidades(exp, m.id).map(f => CORTO[f]).join('/') : ''}`).join(', ') : 'Todos tienen obra'}</div>
         </div>
         <div className="bg-zinc-900 border border-zinc-800 rounded-card px-3 py-2">
           <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-bold">Ocupación próximas 4 semanas</div>
           <div className={`text-lg font-black tabular-nums ${resumen.ocupacion < 60 ? 'text-amber-400' : resumen.ocupacion > 95 ? 'text-red-400' : 'text-green-400'}`}>{resumen.ocupacion}%</div>
-          <div className="text-[10px] text-zinc-500">días hábiles con obra ÷ días hábiles de todos los maestros</div>
+          <div className="text-[10px] text-zinc-500">promedio de todos · abajo, por familia de sistema</div>
         </div>
         <div className={`bg-zinc-900 border rounded-card px-3 py-2 ${bloqueadas?.length ? 'border-red-600/60' : 'border-zinc-800'}`} title={(bloqueadas || []).map(p => `${p.referenciaOdoo} · ${p.cliente}`).join('\n')}>
           <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-bold">Bloqueadas por arrancar</div>
           <div className={`text-lg font-black tabular-nums ${bloqueadas?.length ? 'text-red-400' : ''}`}>{bloqueadas ? bloqueadas.length : '…'}</div>
           <div className="text-[10px] text-zinc-500 truncate">{bloqueadas == null ? 'Cargando material y anticipos…' : bloqueadas.length ? bloqueadas.map(p => p.referenciaOdoo).join(', ') : 'Arrancan en ≤5 días con todo listo'}</div>
         </div>
+      </div>
+
+      {/* v8.109.0: capacidad por familia de sistema */}
+      <div className="bg-zinc-900 border border-zinc-800 rounded-card px-3 py-2 overflow-x-auto">
+        <table className="w-full text-[11px] tabular-nums">
+          <thead><tr className="text-[10px] uppercase tracking-wider text-zinc-500 text-left">
+            <th className="font-bold py-1">Familia</th><th className="font-bold">Maestros que la hacen</th><th className="font-bold">Ocupados 4 sem.</th>
+            <th className="font-bold">Por asignar</th><th className="font-bold">Semanas de cola</th><th className="font-bold">Lectura</th>
+          </tr></thead>
+          <tbody>
+            {resumen.porFamilia.map(r => {
+              const lectura = !r.aptos.length ? { t: 'Nadie la ha hecho', c: 'text-red-400' }
+                : r.semanas > 4 ? { t: 'Falta gente', c: 'text-red-400' }
+                : r.libres.length && !r.obras ? { t: 'Sobra gente: no hay obras', c: 'text-amber-400' }
+                : r.libres.length && r.obras ? { t: 'Hay libres: asignar', c: 'text-amber-400' }
+                : { t: 'Bien', c: 'text-green-400' };
+              return (
+                <tr key={r.f} className="border-t border-zinc-800">
+                  <td className="py-1 font-bold">{FAMILIAS[r.f]}</td>
+                  <td className="text-zinc-300" title={r.aptos.map(m => `${m.nombre} · ${(exp[m.id] || {})[r.f]} obras`).join('\n')}>{r.aptos.length}{r.libres.length ? <span className="text-amber-400"> · {r.libres.length} sin obra</span> : null}</td>
+                  <td className={r.ocup == null ? 'text-zinc-600' : r.ocup < 60 ? 'text-amber-400' : r.ocup > 95 ? 'text-red-400' : 'text-green-400'}>{r.ocup == null ? '—' : `${r.ocup}%`}</td>
+                  <td className="text-zinc-300">{r.obras ? `${r.obras} obra${r.obras === 1 ? '' : 's'} · ~${r.dias} días` : '—'}</td>
+                  <td className="text-zinc-300">{r.semanas == null ? '—' : r.semanas.toFixed(1)}</td>
+                  <td className={`font-bold ${lectura.c}`}>{lectura.t}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        <div className="text-[10px] text-zinc-600 mt-1">Un maestro cuenta en cada familia que ha hecho (sale del historial de obras). Silicona sobre Lona cuenta también como lona. Semanas de cola = días por asignar ÷ maestros de esa familia ÷ 6.</div>
       </div>
 
       <div className="flex gap-4 items-start flex-col xl:flex-row">
@@ -295,9 +341,24 @@ export default function PlanMaestros({ usuario, data, onVolver, onVerProyecto, o
               <select value={asignando.maestroId} onChange={e => setAsignando({ ...asignando, maestroId: e.target.value })}
                 className="w-full bg-zinc-950 border border-zinc-700 rounded-card px-2 py-2 text-sm mt-1">
                 <option value="">— Escoge —</option>
-                {plan.maestros.map(m => <option key={m.id} value={m.id}>{m.nombre} · {m.libreDesde <= hoy ? 'libre hoy' : `libre ${fechaCorta(m.libreDesde, hoy)}`}</option>)}
+                {(() => {
+                  // v8.109.0: arriba los que han hecho las familias de esta obra; abajo, aparte, los que no
+                  const fams = familiasDeObra(asignando.p, data.sistemas);
+                  const op = (m) => { const a = aptitud(exp, m.id, fams); return (
+                    <option key={m.id} value={m.id}>{m.nombre} · {m.libreDesde <= hoy ? 'libre hoy' : `libre ${fechaCorta(m.libreDesde, hoy)}`}{fams.length ? ' · ' + a.detalle.map(d => `${d.obras} obra${d.obras === 1 ? '' : 's'} de ${CORTO[d.f]}`).join(', ') : ''}</option>); };
+                  const activos = plan.maestros.filter(m => m.activo);
+                  if (!fams.length) return activos.map(op);
+                  const si = activos.filter(m => aptitud(exp, m.id, fams).apto), no = activos.filter(m => !aptitud(exp, m.id, fams).apto);
+                  return <>
+                    <optgroup label={`Han hecho ${fams.map(f => FAMILIAS[f]).join(' + ')}`}>{si.map(op)}</optgroup>
+                    <optgroup label="⚠ Nunca la han hecho">{no.map(op)}</optgroup>
+                  </>;
+                })()}
               </select>
             </label>
+            {maestroSel && !aptitud(exp, maestroSel.id, familiasDeObra(asignando.p, data.sistemas)).apto && (
+              <div className="bg-amber-950/40 border border-amber-700/60 text-amber-300 rounded-card p-2 text-[11px]">⚠ {maestroSel.nombre.split(' ')[0]} nunca ha hecho {familiasDeObra(asignando.p, data.sistemas).filter(f => !((exp[maestroSel.id] || {})[f] > 0)).map(f => FAMILIAS[f]).join(' ni ')} con nosotros.</div>
+            )}
             {maestroSel && (
               <div className="bg-zinc-950 border border-zinc-800 rounded-card p-2.5 text-xs space-y-0.5">
                 <div>Inicio estimado: <span className="font-bold text-sky-400">{fechaCorta(iniSel, hoy)}</span></div>

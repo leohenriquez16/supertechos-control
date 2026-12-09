@@ -23,7 +23,10 @@ import { APP_VERSION, EMPRESAS_RECEPTORAS } from '../lib/constants';
 import { TIPOS_GARANTIA, getTipoGarantia, serviciosDeTipo, tipoSugeridoParaSistema } from '../lib/garantiasCatalogo';
 import { toast } from '../lib/toast';
 import { formatRD, formatNum, formatFecha, formatFechaCorta, formatFechaLarga } from '../lib/helpers/formato';
-import { fechaInicioObra } from '../lib/helpers/fechaInicioObra'; // v8.106.0: fecha de inicio en tarjeta y encabezado
+import { fechaInicioObra, hoyRD } from '../lib/helpers/fechaInicioObra'; // v8.106.0: fecha de inicio en tarjeta y encabezado
+import { listaParaArrancar } from '../lib/helpers/listaArranque'; // v8.108.0
+import { useFuentesArranque, fuentesDe } from '../lib/hooks/useFuentesArranque';
+import ArranqueIconos from '../components/common/ArranqueIconos';
 import { reporteParecido } from '../lib/helpers/excesoM2'; // v8.77.0: aviso de reporte duplicado
 import { refsDeObra } from '../lib/helpers/refsObra'; // v8.77.0: cotización original + sub-cotizaciones
 import {
@@ -4181,6 +4184,10 @@ function VistaKanban({ proyectos, data, usuario, onVerProyecto, onCambiarEstadoR
   const [filtroSupervisor, setFiltroSupervisor] = useState('');
   const [misProyectos, setMisProyectos] = useState(false);
   const [agruparPor, setAgruparPor] = useState('estado'); // estado | supervisor | empresa | sistema
+  // v8.108.0: «¿Lista para arrancar?» en Aprobado/Planificado (material + anticipo)
+  const fuentesArranque = useFuentesArranque(proyectos);
+  const [filtroArranque, setFiltroArranque] = useState(''); // '' | 'listas' | 'bloqueadas'
+  const arranqueDe = React.useCallback((p) => listaParaArrancar(p, fuentesDe(fuentesArranque, p), fechaInicioObra(p), hoyRD()), [fuentesArranque]);
   const [densidadKb, setDensidadKb] = useState(() => {
     if (typeof window === 'undefined') return 'comodo';
     return localStorage.getItem('kanban-densidad') || 'comodo';
@@ -4209,13 +4216,19 @@ function VistaKanban({ proyectos, data, usuario, onVerProyecto, onCambiarEstadoR
       if (filtroEmpresa && p.empresaEjecutora !== filtroEmpresa) return false;
       if (filtroSupervisor && p.supervisorId !== filtroSupervisor) return false;
       if (misProyectos && usuario?.id && p.supervisorId !== usuario.id && p.maestroId !== usuario.id) return false;
+      if (filtroArranque) {
+        const a = arranqueDe(p);
+        if (!a) return false;
+        if (filtroArranque === 'listas' && !a.lista) return false;
+        if (filtroArranque === 'bloqueadas' && !a.bloqueada) return false;
+      }
       if (q) {
         const haystack = `${p.cliente || ''} ${p.referenciaOdoo || ''} ${p.referenciaProyecto || ''} ${p.nombre || ''}`.toLowerCase();
         if (!haystack.includes(q)) return false;
       }
       return true;
     });
-  }, [proyectos, filtroEmpresa, filtroSupervisor, misProyectos, busqueda, usuario]);
+  }, [proyectos, filtroEmpresa, filtroSupervisor, misProyectos, busqueda, usuario, filtroArranque, arranqueDe]);
 
   // Helpers para valor y avance — extraídos para reutilizar
   const calcValorYAvance = (p) => {
@@ -4286,8 +4299,8 @@ function VistaKanban({ proyectos, data, usuario, onVerProyecto, onCambiarEstadoR
     [grupos, ocultarVacias]
   );
 
-  const hayFiltros = busqueda || filtroEmpresa || filtroSupervisor || misProyectos;
-  const limpiarFiltros = () => { setBusqueda(''); setFiltroEmpresa(''); setFiltroSupervisor(''); setMisProyectos(false); };
+  const hayFiltros = busqueda || filtroEmpresa || filtroSupervisor || misProyectos || filtroArranque;
+  const limpiarFiltros = () => { setBusqueda(''); setFiltroEmpresa(''); setFiltroSupervisor(''); setMisProyectos(false); setFiltroArranque(''); };
 
   const onDrop = (grupo) => {
     setDropTargetKey(null);
@@ -4337,6 +4350,11 @@ function VistaKanban({ proyectos, data, usuario, onVerProyecto, onCambiarEstadoR
               className={`px-2 py-1 border text-[10px] font-bold uppercase tracking-wider ${misProyectos ? 'bg-red-600 border-red-600 text-white' : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-white'}`}
               title="Solo proyectos donde soy supervisor o maestro"
             >★ Míos</button>
+            <select value={filtroArranque} onChange={e => setFiltroArranque(e.target.value)} className="bg-zinc-950 border border-zinc-800 rounded-card px-2 py-1 text-white text-xs" title="Material y anticipo de las obras por arrancar">
+              <option value="">Por arrancar: todas</option>
+              <option value="bloqueadas">🚫 Bloqueadas (arrancan en ≤5 días y les falta algo)</option>
+              <option value="listas">✅ Listas para arrancar</option>
+            </select>
           </div>
           {/* Densidad + ocultar vacías */}
           <div className="flex items-center gap-1 ml-auto">
@@ -4360,6 +4378,7 @@ function VistaKanban({ proyectos, data, usuario, onVerProyecto, onCambiarEstadoR
             {filtroEmpresa && <Chip onRemove={() => setFiltroEmpresa('')}>Empresa: {EMPRESAS_RECEPTORAS[filtroEmpresa]?.label}</Chip>}
             {filtroSupervisor && <Chip onRemove={() => setFiltroSupervisor('')}>Sup: {getPersona(data.personal, filtroSupervisor)?.nombre || '—'}</Chip>}
             {misProyectos && <Chip onRemove={() => setMisProyectos(false)}>Mis proyectos</Chip>}
+            {filtroArranque && <Chip onRemove={() => setFiltroArranque('')}>{filtroArranque === 'listas' ? 'Listas para arrancar' : 'Bloqueadas'}</Chip>}
             <button onClick={limpiarFiltros} className="text-zinc-500 hover:text-white text-[10px] ml-1">Limpiar todo</button>
           </div>
         )}
@@ -4393,6 +4412,7 @@ function VistaKanban({ proyectos, data, usuario, onVerProyecto, onCambiarEstadoR
               onDragStartCard={setDraggingId}
               onDragEndCard={() => { setDraggingId(null); setDropTargetKey(null); }}
               calcValorYAvance={calcValorYAvance}
+              arranqueDe={arranqueDe}
             />
           ))}
         </div>
@@ -4413,7 +4433,7 @@ function Chip({ children, onRemove }) {
   );
 }
 
-function ColumnaKanban({ grupo, compacto, draggingId, dropTarget, onDragOver, onDragLeave, onDrop, data, hoverCardId, setHoverCardId, onVerProyecto, onDragStartCard, onDragEndCard, calcValorYAvance }) {
+function ColumnaKanban({ grupo, compacto, draggingId, dropTarget, onDragOver, onDragLeave, onDrop, data, hoverCardId, setHoverCardId, onVerProyecto, onDragStartCard, onDragEndCard, calcValorYAvance, arranqueDe }) {
   return (
     <div
       onDragOver={onDragOver}
@@ -4440,6 +4460,7 @@ function ColumnaKanban({ grupo, compacto, draggingId, dropTarget, onDragOver, on
             p={p}
             data={data}
             compacto={compacto}
+            arranque={arranqueDe ? arranqueDe(p) : null}
             arrastrando={draggingId === p.id}
             hover={hoverCardId === p.id}
             onHover={(v) => setHoverCardId(v ? p.id : null)}
@@ -4484,7 +4505,7 @@ function alertasProyecto(p) {
   return { alertas, dias, sla };
 }
 
-function CardKanban({ p, data, compacto, arrastrando, hover, onHover, onClick, onDragStart, onDragEnd, calcValorYAvance }) {
+function CardKanban({ p, data, compacto, arranque, arrastrando, hover, onHover, onClick, onDragStart, onDragEnd, calcValorYAvance }) {
   const { valor, fuenteValor, porcentaje, m2Total } = calcValorYAvance(p);
   const supervisor = p.supervisorId ? getPersona(data.personal, p.supervisorId) : null;
   const maestro = p.maestroId ? getPersona(data.personal, p.maestroId) : null;
@@ -4530,7 +4551,7 @@ function CardKanban({ p, data, compacto, arrastrando, hover, onHover, onClick, o
       onClick={onClick}
       onMouseEnter={() => onHover(true)}
       onMouseLeave={() => onHover(false)}
-      className={`relative bg-zinc-900 border border-zinc-800 rounded-card hover:border-red-600 text-left cursor-pointer transition-all ${arrastrando ? 'opacity-40 scale-95' : 'opacity-100 scale-100'}`}
+      className={`relative bg-zinc-900 border ${arranque?.bloqueada ? 'border-red-600/80' : 'border-zinc-800'} rounded-card hover:border-red-600 text-left cursor-pointer transition-all ${arrastrando ? 'opacity-40 scale-95' : 'opacity-100 scale-100'}`}
     >
       {/* Borde lateral 3px con color de empresa */}
       <div className={`absolute left-0 top-0 bottom-0 w-[3px] rounded-l-card ${sideColor}`} />
@@ -4563,6 +4584,8 @@ function CardKanban({ p, data, compacto, arrastrando, hover, onHover, onClick, o
             <span aria-hidden>📅</span><span className="truncate">{inicio.texto}</span>
           </div>
         )}
+        {/* v8.108.0: ¿Lista para arrancar? — verde listo, ámbar pedido, gris falta; rojo si arranca en ≤5 días y falta algo */}
+        {arranque && <ArranqueIconos a={arranque} />}
 
         {/* Progress bar inline (solo en estados de ejecución/finalizado) */}
         {enEjecucion && (

@@ -12,7 +12,11 @@ import { ArrowLeft, Calendar, X, Save, ChevronDown, ChevronRight } from 'lucide-
 import * as db from '../../lib/db';
 import { calcAvanceProyecto } from '../../lib/helpers/calculos';
 import { hoyRD, fechaCorta } from '../../lib/helpers/fechaInicioObra';
-import { planificarMaestros, inicioSiAsigno, finHabil, diasEntre, sumarDias, FACTOR_RITMO } from '../../lib/helpers/planMaestros';
+import { planificarMaestros, inicioSiAsigno, finHabil, diasEntre, sumarDias, FACTOR_RITMO, esLaborable, FERIADOS } from '../../lib/helpers/planMaestros';
+import { listaParaArrancar } from '../../lib/helpers/listaArranque';
+import { fechaInicioObra } from '../../lib/helpers/fechaInicioObra';
+import { useFuentesArranque, fuentesDe } from '../../lib/hooks/useFuentesArranque';
+import ArranqueIconos from '../common/ArranqueIconos';
 
 const DIAS_SEM = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
 const MESES_L = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
@@ -48,6 +52,34 @@ export default function PlanMaestros({ usuario, data, onVolver, onVerProyecto, o
     },
   }), [data.proyectos, data.reportes, data.personal, data.sistemas, hoy]);
 
+  // v8.108.0: ¿lista para arrancar? (mismo cálculo que la tarjeta del kanban)
+  const fuentes = useFuentesArranque(data.proyectos);
+  const arranqueDe = (p) => listaParaArrancar(p, fuentesDe(fuentes, p), fechaInicioObra(p, hoy), hoy);
+
+  // v8.108.0: capacidad contra demanda
+  const resumen = useMemo(() => {
+    const fin4 = sumarDias(hoy, 27);
+    let habiles4 = 0; for (let i = 0; i < 28; i++) if (esLaborable(sumarDias(hoy, i))) habiles4++;
+    let ocupados = 0;
+    for (const m of plan.maestros) {
+      for (const b of [...m.enCurso, ...m.cola]) {
+        const a = b.ini > hoy ? b.ini : hoy, z = b.fin < fin4 ? b.fin : fin4;
+        for (let d = a; d <= z; d = sumarDias(d, 1)) if (esLaborable(d)) ocupados++;
+      }
+    }
+    const libresSinObra = plan.maestros.filter(m => !m.enCurso.length && !m.cola.length);
+    const diasPorAsignar = plan.porAsignar.reduce((s, x) => s + x.dias, 0);
+    const m2PorAsignar = plan.porAsignar.reduce((s, x) => s + x.m2Pendientes, 0);
+    const n = Math.max(1, plan.maestros.length);
+    return {
+      ocupacion: Math.round((ocupados / Math.max(1, habiles4 * n)) * 100),
+      libresSinObra, diasPorAsignar, m2PorAsignar,
+      semanasCola: diasPorAsignar / n / 6,
+    };
+  }, [plan, hoy]);
+  const textoArranque = (p) => { const a = arranqueDe(p); return !a ? '' : a.lista ? ' · ✅ lista' : a.bloqueada ? ` · 🚫 falta ${a.faltan.map(i => i.k).join(' y ')}` : ` · ${a.listos}/${a.total} listo`; };
+  const bloqueadas = fuentes ? (data.proyectos || []).filter(p => !p.archivado && arranqueDe(p)?.bloqueada) : null;
+
   const total = E.dias(desde);
   const hasta = sumarDias(desde, total - 1);
   // Marcas de la cabecera: cada día en Semana; cada lunes (y el 1ro) en Mes y 8 semanas
@@ -55,7 +87,8 @@ export default function PlanMaestros({ usuario, data, onVolver, onVerProyecto, o
     .filter((f, i) => escala === 'semana' || i === 0 || diaSem(f) === 1)
     .map(f => ({ f, left: (diasEntre(desde, f) / total) * 100,
       label: escala === 'semana' ? `${DIAS_SEM[diaSem(f)]} ${Number(f.slice(8))}` : fechaCorta(f, hoy) }));
-  const domingos = escala === 'ocho' ? [] : Array.from({ length: total }, (_, i) => sumarDias(desde, i)).filter(f => diaSem(f) === 0);
+  // domingos y feriados sombreados (v8.108.0: feriados en ámbar)
+  const domingos = escala === 'ocho' ? [] : Array.from({ length: total }, (_, i) => sumarDias(desde, i)).filter(f => !esLaborable(f));
   const tituloVentana = escala === 'mes' ? `${MESES_L[Number(desde.slice(5, 7)) - 1]} ${desde.slice(0, 4)}` : `${fechaCorta(desde, hoy)} – ${fechaCorta(hasta, hoy)}`;
   const pos = (ini, fin) => {
     const a = Math.max(0, diasEntre(desde, ini)), b = Math.min(total, diasEntre(desde, fin) + 1);
@@ -97,6 +130,7 @@ export default function PlanMaestros({ usuario, data, onVolver, onVerProyecto, o
       <div className="text-[10px] font-mono text-zinc-500">{item.p.referenciaOdoo}</div>
       <div className="text-xs font-bold truncate">{nombreObra(item.p)}</div>
       {refObra(item.p) && <div className="text-[10px] text-zinc-400 truncate">{refObra(item.p)}</div>}
+      {arranqueDe(item.p) && <ArranqueIconos a={arranqueDe(item.p)} className="!mt-0.5" />}
       <div className={`text-[10px] tabular-nums ${item.diasEsperando > 30 ? 'text-red-400' : item.diasEsperando > 15 ? 'text-amber-400' : 'text-zinc-500'}`}>
         {item.diasEsperando} días esperando · {fmtM2(item.m2Pendientes)} m² · ~{item.dias} día{item.dias === 1 ? '' : 's'}
       </div>
@@ -125,6 +159,30 @@ export default function PlanMaestros({ usuario, data, onVolver, onVerProyecto, o
         </div>
       </div>
 
+      {/* v8.108.0: capacidad contra demanda */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+        <div className="bg-zinc-900 border border-zinc-800 rounded-card px-3 py-2">
+          <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-bold">Por asignar</div>
+          <div className="text-lg font-black tabular-nums">{plan.porAsignar.length} obras · {fmtM2(resumen.m2PorAsignar)} m²</div>
+          <div className="text-[10px] text-zinc-500">~{resumen.diasPorAsignar} días de trabajo · {resumen.semanasCola.toFixed(1)} sem. repartidas entre {plan.maestros.length} maestros{plan.sites.length ? ` · + ${plan.sites.length} Sites` : ''}</div>
+        </div>
+        <div className={`bg-zinc-900 border rounded-card px-3 py-2 ${resumen.libresSinObra.length ? 'border-amber-600/60' : 'border-zinc-800'}`} title={resumen.libresSinObra.map(m => m.nombre).join('\n')}>
+          <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-bold">Maestros sin obra</div>
+          <div className={`text-lg font-black tabular-nums ${resumen.libresSinObra.length ? 'text-amber-400' : ''}`}>{resumen.libresSinObra.length}</div>
+          <div className="text-[10px] text-zinc-500 truncate">{resumen.libresSinObra.length ? resumen.libresSinObra.map(m => m.nombre.split(' ')[0]).join(', ') : 'Todos tienen obra'}</div>
+        </div>
+        <div className="bg-zinc-900 border border-zinc-800 rounded-card px-3 py-2">
+          <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-bold">Ocupación próximas 4 semanas</div>
+          <div className={`text-lg font-black tabular-nums ${resumen.ocupacion < 60 ? 'text-amber-400' : resumen.ocupacion > 95 ? 'text-red-400' : 'text-green-400'}`}>{resumen.ocupacion}%</div>
+          <div className="text-[10px] text-zinc-500">días hábiles con obra ÷ días hábiles de todos los maestros</div>
+        </div>
+        <div className={`bg-zinc-900 border rounded-card px-3 py-2 ${bloqueadas?.length ? 'border-red-600/60' : 'border-zinc-800'}`} title={(bloqueadas || []).map(p => `${p.referenciaOdoo} · ${p.cliente}`).join('\n')}>
+          <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-bold">Bloqueadas por arrancar</div>
+          <div className={`text-lg font-black tabular-nums ${bloqueadas?.length ? 'text-red-400' : ''}`}>{bloqueadas ? bloqueadas.length : '…'}</div>
+          <div className="text-[10px] text-zinc-500 truncate">{bloqueadas == null ? 'Cargando material y anticipos…' : bloqueadas.length ? bloqueadas.map(p => p.referenciaOdoo).join(', ') : 'Arrancan en ≤5 días con todo listo'}</div>
+        </div>
+      </div>
+
       <div className="flex gap-4 items-start flex-col xl:flex-row">
         {/* Línea de tiempo por maestro */}
         <div className="flex-1 min-w-0 bg-zinc-900 border border-zinc-800 rounded-card p-3 overflow-x-auto">
@@ -150,7 +208,7 @@ export default function PlanMaestros({ usuario, data, onVolver, onVerProyecto, o
                     {m.paradas.length > 0 && <div className="text-[10px] text-amber-400" title={m.paradas.map(p => p.referenciaOdoo).join(', ')}>⏸ {m.paradas.length} parada{m.paradas.length === 1 ? '' : 's'}</div>}
                   </div>
                   <div className="flex-1 relative min-h-[48px]">
-                    {domingos.map(f => <div key={f} className="absolute top-0 bottom-0 bg-zinc-800/40" style={{ left: `${(diasEntre(desde, f) / total) * 100}%`, width: `${100 / total}%` }} />)}
+                    {domingos.map(f => <div key={f} title={FERIADOS.has(f) ? 'Feriado' : undefined} className={`absolute top-0 bottom-0 ${FERIADOS.has(f) ? 'bg-amber-500/10' : 'bg-zinc-800/40'}`} style={{ left: `${(diasEntre(desde, f) / total) * 100}%`, width: `${100 / total}%` }} />)}
                     {marcas.map(mk => <div key={mk.f} className="absolute top-0 bottom-0 w-px bg-zinc-800" style={{ left: `${mk.left}%` }} />)}
                     {hoyPct >= 0 && hoyPct <= 100 && <div className="absolute top-0 bottom-0 w-px bg-red-500/60 z-10" style={{ left: `${hoyPct}%` }} />}
                     {m.enCurso.map(c => { const s = pos(c.ini, c.fin); return s && (
@@ -163,7 +221,7 @@ export default function PlanMaestros({ usuario, data, onVolver, onVerProyecto, o
                       <button key={c.p.id} onClick={() => onVerProyecto?.(c.p)} style={s}
                         title={`${c.p.referenciaOdoo} ${nombreObra(c.p)} · ${fmtM2(c.m2Pendientes)} m² · inicio estimado ${fechaCorta(c.ini, hoy)}${c.choque ? ` · tenía fecha ${fechaCorta(c.plan, hoy)} pero el maestro no se libera hasta entonces` : ''}${c.vencida ? ` · su fecha (${fechaCorta(c.plan, hoy)}) ya pasó` : ''}`}
                         className={`absolute top-1.5 h-[34px] rounded-card border border-dashed text-[10px] font-bold px-1.5 text-left overflow-hidden hover:brightness-125 ${c.vencida || c.choque ? 'border-red-500 bg-red-950/50 text-red-300' : 'border-zinc-500 bg-zinc-800/60 text-zinc-200'}`}>
-                        <Etiqueta p={c.p} dato={`inicia ${fechaCorta(c.ini, hoy)}`} />
+                        <Etiqueta p={c.p} dato={`inicia ${fechaCorta(c.ini, hoy)}${textoArranque(c.p)}`} />
                       </button>); })}
                   </div>
                 </div>

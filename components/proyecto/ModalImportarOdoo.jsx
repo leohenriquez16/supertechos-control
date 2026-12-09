@@ -213,7 +213,8 @@ export default function ModalImportarOdoo({ usuario, sistemas, proyectos = [], o
         // Si el SO viene confirmado (state='sale') coincide con cuando el cliente aprobó.
         // Fallback a hoy si el SO no trae fecha por algún motivo.
         fechaAprobacion: cot.fechaOrden
-          ? String(cot.fechaOrden).slice(0, 10)
+          // v8.108.0: date_order viene en UTC — una confirmada a las 9 pm RD no puede quedar del día siguiente
+          ? (new Date(String(cot.fechaOrden).trim().replace(' ', 'T') + (/[zZ]|[+-]\d\d:?\d\d$/.test(String(cot.fechaOrden)) ? '' : 'Z')).toLocaleDateString('en-CA', { timeZone: 'America/Santo_Domingo' }) || String(cot.fechaOrden).slice(0, 10))
           : new Date().toISOString().split('T')[0],
         // Datos del cliente
         clienteId: clienteIdLocal,

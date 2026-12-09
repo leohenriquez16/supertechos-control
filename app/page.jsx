@@ -23,7 +23,10 @@ import { APP_VERSION, EMPRESAS_RECEPTORAS } from '../lib/constants';
 import { TIPOS_GARANTIA, getTipoGarantia, serviciosDeTipo, tipoSugeridoParaSistema } from '../lib/garantiasCatalogo';
 import { toast } from '../lib/toast';
 import { formatRD, formatNum, formatFecha, formatFechaCorta, formatFechaLarga } from '../lib/helpers/formato';
-import { fechaInicioObra } from '../lib/helpers/fechaInicioObra'; // v8.106.0: fecha de inicio en tarjeta y encabezado
+import { fechaInicioObra, hoyRD } from '../lib/helpers/fechaInicioObra'; // v8.106.0: fecha de inicio en tarjeta y encabezado
+import { listaParaArrancar } from '../lib/helpers/listaArranque'; // v8.108.0
+import { useFuentesArranque, fuentesDe, fuentesCompletas } from '../lib/hooks/useFuentesArranque';
+import ArranqueIconos from '../components/common/ArranqueIconos';
 import { reporteParecido } from '../lib/helpers/excesoM2'; // v8.77.0: aviso de reporte duplicado
 import { refsDeObra } from '../lib/helpers/refsObra'; // v8.77.0: cotización original + sub-cotizaciones
 import {
@@ -115,7 +118,7 @@ const VistaRutas = cargarVista(() => import('../components/logistica/VistaRutas'
 import InicioChofer from '../components/logistica/InicioChofer'; // v8.29.0
 import TarjetaRutaHoy from '../components/logistica/TarjetaRutaHoy'; // rutas-chofer
 const TabCambios = cargarVista(() => import('../components/cambios/TabCambios'), CargandoVista); // v8.30.0
-const PlanObras = cargarVista(() => import('../components/planificacion/PlanObras'), CargandoVista); // v8.30.1
+const PlanObras = cargarVista(() => import('../components/planificacion/PlanMaestros'), CargandoVista); // v8.107.0: plan por maestro (antes PlanObras v8.30.1)
 const DondeEstaGente = cargarVista(() => import('../components/planificacion/DondeEstaGente'), CargandoVista); // v8.64.0
 // v8.65.1: correo inmediato por cada avance apagado — se reestructura; el resumen diario sigue.
 const CORREO_POR_AVANCE = false;
@@ -584,6 +587,10 @@ export default function App() {
   // v8.19.29: pila de navegación para que "Volver" regrese a la pantalla anterior
   // en vez de siempre al dashboard. Cada entrada es un snapshot {vista, proyectoActivoId, tab}.
   const [pilaNav, setPilaNav] = useState([]);
+  // v8.109.1: pantalla a la que vuelve «Volver» del detalle de obra cuando se abrió desde ahí
+  // (Plan por maestro). Se olvida en cuanto se sale del detalle por otro camino.
+  const [volverDetalleA, setVolverDetalleA] = useState(null);
+  useEffect(() => { if (vista !== 'proyecto' && vista !== volverDetalleA) setVolverDetalleA(null); }, [vista, volverDetalleA]);
   const navegarA = React.useCallback((nuevaVista, opts = {}) => {
     setPilaNav(prev => [...prev, { vista, proyectoActivoId: proyectoActivo?.id || null, tab }]);
     setVista(nuevaVista);
@@ -1099,7 +1106,7 @@ export default function App() {
         {(esAdmin || tieneRol(usuario, 'almacen') || tieneRol(usuario, 'facturas')) && vista === 'importaciones' && <VistaImportaciones usuario={usuario} onVolver={esAdmin ? volverAtras : undefined} />}
         {vista === 'miVehiculo' && <MiVehiculo usuario={usuario} data={data} onRecargar={recargar} />}
         {(esAdmin || tieneRol(usuario, 'almacen')) && vista === 'rutas' && <VistaRutas usuario={usuario} data={data} onVolver={esAdmin ? volverAtras : undefined} />}
-        {esAdmin && vista === 'planObras' && <PlanObras usuario={usuario} data={data} onVolver={volverAtras} onVerProyecto={(p) => { setProyectoActivo(p); setVista('proyecto'); setTab('cronograma'); }} onRecargar={recargar} />}
+        {esAdmin && vista === 'planObras' && <PlanObras usuario={usuario} data={data} onVolver={volverAtras} onVerProyecto={(p) => { setVolverDetalleA('planObras'); setProyectoActivo(p); setVista('proyecto'); setTab('cronograma'); }} onRecargar={recargar} />}
         {tieneRol(usuario, 'owner') && vista === 'carga' && <VistaCarga usuario={usuario} data={data} onVolver={volverAtras} />}
         {vista === 'pendientes' && (
           <div className="p-4 md:p-6 max-w-3xl lg:max-w-5xl mx-auto">
@@ -1293,7 +1300,7 @@ export default function App() {
         })} />}
         {vista === 'proyecto' && proyectoActivo && (
           <DetalleProyecto usuario={usuario} proyecto={data.proyectos.find(p => p.id === proyectoActivo.id) || proyectoActivo} data={data} tab={tab} setTab={setTab}
-            onVolver={() => { setPilaNav([]); setVista(esAdmin ? 'proyectos' : 'misProyectos'); }}
+            onVolver={() => { const v = volverDetalleA; setVolverDetalleA(null); setPilaNav([]); setVista(v || (esAdmin ? 'proyectos' : 'misProyectos')); }}
             onActualizarProyecto={(pa) => withSync(() => db.actualizarProyecto(pa))}
             onRegistrarEnvio={(e) => withSync(() => db.crearEnvio({ ...e, id: 'e_' + Date.now() + Math.random() }))}
             onRegistrarEnviosLote={(es) => withSync(() => db.crearEnviosLote(es.map(e => ({ ...e, id: 'e_' + Date.now() + Math.random() }))))}
@@ -4181,6 +4188,10 @@ function VistaKanban({ proyectos, data, usuario, onVerProyecto, onCambiarEstadoR
   const [filtroSupervisor, setFiltroSupervisor] = useState('');
   const [misProyectos, setMisProyectos] = useState(false);
   const [agruparPor, setAgruparPor] = useState('estado'); // estado | supervisor | empresa | sistema
+  // v8.108.0: «¿Lista para arrancar?» en Aprobado/Planificado (material + anticipo)
+  const fuentesArranque = useFuentesArranque(data.proyectos);
+  const [filtroArranque, setFiltroArranque] = useState(''); // '' | 'listas' | 'bloqueadas'
+  const arranqueDe = React.useCallback((p) => listaParaArrancar(p, fuentesDe(fuentesArranque, p), fechaInicioObra(p), hoyRD()), [fuentesArranque]);
   const [densidadKb, setDensidadKb] = useState(() => {
     if (typeof window === 'undefined') return 'comodo';
     return localStorage.getItem('kanban-densidad') || 'comodo';
@@ -4209,13 +4220,19 @@ function VistaKanban({ proyectos, data, usuario, onVerProyecto, onCambiarEstadoR
       if (filtroEmpresa && p.empresaEjecutora !== filtroEmpresa) return false;
       if (filtroSupervisor && p.supervisorId !== filtroSupervisor) return false;
       if (misProyectos && usuario?.id && p.supervisorId !== usuario.id && p.maestroId !== usuario.id) return false;
+      if (filtroArranque) {
+        const a = arranqueDe(p);
+        if (!a) return false;
+        if (filtroArranque === 'listas' && !a.lista) return false;
+        if (filtroArranque === 'bloqueadas' && !a.bloqueada) return false;
+      }
       if (q) {
         const haystack = `${p.cliente || ''} ${p.referenciaOdoo || ''} ${p.referenciaProyecto || ''} ${p.nombre || ''}`.toLowerCase();
         if (!haystack.includes(q)) return false;
       }
       return true;
     });
-  }, [proyectos, filtroEmpresa, filtroSupervisor, misProyectos, busqueda, usuario]);
+  }, [proyectos, filtroEmpresa, filtroSupervisor, misProyectos, busqueda, usuario, filtroArranque, arranqueDe]);
 
   // Helpers para valor y avance — extraídos para reutilizar
   const calcValorYAvance = (p) => {
@@ -4286,8 +4303,8 @@ function VistaKanban({ proyectos, data, usuario, onVerProyecto, onCambiarEstadoR
     [grupos, ocultarVacias]
   );
 
-  const hayFiltros = busqueda || filtroEmpresa || filtroSupervisor || misProyectos;
-  const limpiarFiltros = () => { setBusqueda(''); setFiltroEmpresa(''); setFiltroSupervisor(''); setMisProyectos(false); };
+  const hayFiltros = busqueda || filtroEmpresa || filtroSupervisor || misProyectos || filtroArranque;
+  const limpiarFiltros = () => { setBusqueda(''); setFiltroEmpresa(''); setFiltroSupervisor(''); setMisProyectos(false); setFiltroArranque(''); };
 
   const onDrop = (grupo) => {
     setDropTargetKey(null);
@@ -4337,6 +4354,11 @@ function VistaKanban({ proyectos, data, usuario, onVerProyecto, onCambiarEstadoR
               className={`px-2 py-1 border text-[10px] font-bold uppercase tracking-wider ${misProyectos ? 'bg-red-600 border-red-600 text-white' : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-white'}`}
               title="Solo proyectos donde soy supervisor o maestro"
             >★ Míos</button>
+            <select value={filtroArranque} onChange={e => setFiltroArranque(e.target.value)} className="bg-zinc-950 border border-zinc-800 rounded-card px-2 py-1 text-white text-xs" title="Material y anticipo de las obras por arrancar">
+              <option value="">Por arrancar: todas</option>
+              <option value="bloqueadas">🚫 Bloqueadas (arrancan en ≤2 días y les falta algo)</option>
+              <option value="listas">✅ Listas para arrancar</option>
+            </select>
           </div>
           {/* Densidad + ocultar vacías */}
           <div className="flex items-center gap-1 ml-auto">
@@ -4360,6 +4382,9 @@ function VistaKanban({ proyectos, data, usuario, onVerProyecto, onCambiarEstadoR
             {filtroEmpresa && <Chip onRemove={() => setFiltroEmpresa('')}>Empresa: {EMPRESAS_RECEPTORAS[filtroEmpresa]?.label}</Chip>}
             {filtroSupervisor && <Chip onRemove={() => setFiltroSupervisor('')}>Sup: {getPersona(data.personal, filtroSupervisor)?.nombre || '—'}</Chip>}
             {misProyectos && <Chip onRemove={() => setMisProyectos(false)}>Mis proyectos</Chip>}
+            {filtroArranque && <Chip onRemove={() => setFiltroArranque('')}>{filtroArranque === 'listas' ? 'Listas para arrancar' : 'Bloqueadas'}</Chip>}
+            {filtroArranque && !fuentesArranque && <span className="text-[10px] text-zinc-400">Cargando material y anticipos…</span>}
+            {filtroArranque && fuentesArranque && !fuentesCompletas(fuentesArranque) && <span className="text-[10px] text-amber-400">⚠ No cargaron los datos de Odoo: la lista puede estar incompleta</span>}
             <button onClick={limpiarFiltros} className="text-zinc-500 hover:text-white text-[10px] ml-1">Limpiar todo</button>
           </div>
         )}
@@ -4393,6 +4418,7 @@ function VistaKanban({ proyectos, data, usuario, onVerProyecto, onCambiarEstadoR
               onDragStartCard={setDraggingId}
               onDragEndCard={() => { setDraggingId(null); setDropTargetKey(null); }}
               calcValorYAvance={calcValorYAvance}
+              arranqueDe={arranqueDe}
             />
           ))}
         </div>
@@ -4413,7 +4439,7 @@ function Chip({ children, onRemove }) {
   );
 }
 
-function ColumnaKanban({ grupo, compacto, draggingId, dropTarget, onDragOver, onDragLeave, onDrop, data, hoverCardId, setHoverCardId, onVerProyecto, onDragStartCard, onDragEndCard, calcValorYAvance }) {
+function ColumnaKanban({ grupo, compacto, draggingId, dropTarget, onDragOver, onDragLeave, onDrop, data, hoverCardId, setHoverCardId, onVerProyecto, onDragStartCard, onDragEndCard, calcValorYAvance, arranqueDe }) {
   return (
     <div
       onDragOver={onDragOver}
@@ -4440,6 +4466,7 @@ function ColumnaKanban({ grupo, compacto, draggingId, dropTarget, onDragOver, on
             p={p}
             data={data}
             compacto={compacto}
+            arranque={arranqueDe ? arranqueDe(p) : null}
             arrastrando={draggingId === p.id}
             hover={hoverCardId === p.id}
             onHover={(v) => setHoverCardId(v ? p.id : null)}
@@ -4484,7 +4511,7 @@ function alertasProyecto(p) {
   return { alertas, dias, sla };
 }
 
-function CardKanban({ p, data, compacto, arrastrando, hover, onHover, onClick, onDragStart, onDragEnd, calcValorYAvance }) {
+function CardKanban({ p, data, compacto, arranque, arrastrando, hover, onHover, onClick, onDragStart, onDragEnd, calcValorYAvance }) {
   const { valor, fuenteValor, porcentaje, m2Total } = calcValorYAvance(p);
   const supervisor = p.supervisorId ? getPersona(data.personal, p.supervisorId) : null;
   const maestro = p.maestroId ? getPersona(data.personal, p.maestroId) : null;
@@ -4530,7 +4557,7 @@ function CardKanban({ p, data, compacto, arrastrando, hover, onHover, onClick, o
       onClick={onClick}
       onMouseEnter={() => onHover(true)}
       onMouseLeave={() => onHover(false)}
-      className={`relative bg-zinc-900 border border-zinc-800 rounded-card hover:border-red-600 text-left cursor-pointer transition-all ${arrastrando ? 'opacity-40 scale-95' : 'opacity-100 scale-100'}`}
+      className={`relative bg-zinc-900 border ${arranque?.bloqueada ? 'border-red-600/80' : 'border-zinc-800'} rounded-card hover:border-red-600 text-left cursor-pointer transition-all ${arrastrando ? 'opacity-40 scale-95' : 'opacity-100 scale-100'}`}
     >
       {/* Borde lateral 3px con color de empresa */}
       <div className={`absolute left-0 top-0 bottom-0 w-[3px] rounded-l-card ${sideColor}`} />
@@ -4563,6 +4590,8 @@ function CardKanban({ p, data, compacto, arrastrando, hover, onHover, onClick, o
             <span aria-hidden>📅</span><span className="truncate">{inicio.texto}</span>
           </div>
         )}
+        {/* v8.108.0: ¿Lista para arrancar? — verde listo, ámbar pedido, gris falta; rojo si arranca en ≤2 días y falta algo */}
+        {arranque && <ArranqueIconos a={arranque} />}
 
         {/* Progress bar inline (solo en estados de ejecución/finalizado) */}
         {enEjecucion && (

@@ -7,7 +7,7 @@
 // y la fecha estimada de inicio se llena sola — esa es la que se le comunica al cliente.
 // Cálculo en lib/helpers/planMaestros.js.
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, Calendar, X, Save, ChevronDown, ChevronRight } from 'lucide-react';
 import * as db from '../../lib/db';
 import { calcAvanceProyecto } from '../../lib/helpers/calculos';
@@ -35,8 +35,11 @@ const fmtM2 = (n) => Math.round(n).toLocaleString('es-DO');
 
 export default function PlanMaestros({ usuario, data, onVolver, onVerProyecto, onRecargar }) {
   const hoy = hoyRD();
-  const [escala, setEscala] = useState('mes');
-  const [desde, setDesde] = useState(primeroDeMes(hoy));
+  // v8.109.1: al volver de una obra, el plan queda en la misma vista y fecha
+  const guardado = (() => { try { return JSON.parse(sessionStorage.getItem('planMaestros.vista') || 'null'); } catch { return null; } })();
+  const [escala, setEscala] = useState(guardado?.escala && ESCALAS[guardado.escala] ? guardado.escala : 'mes');
+  const [desde, setDesde] = useState(guardado?.desde || primeroDeMes(hoy));
+  useEffect(() => { try { sessionStorage.setItem('planMaestros.vista', JSON.stringify({ escala, desde })); } catch {} }, [escala, desde]);
   const E = ESCALAS[escala];
   const cambiarEscala = (k) => { setEscala(k); setDesde(ESCALAS[k].inicio(hoy)); };
   const [asignando, setAsignando] = useState(null); // { p, maestroId }

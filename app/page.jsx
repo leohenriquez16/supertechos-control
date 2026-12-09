@@ -587,6 +587,10 @@ export default function App() {
   // v8.19.29: pila de navegación para que "Volver" regrese a la pantalla anterior
   // en vez de siempre al dashboard. Cada entrada es un snapshot {vista, proyectoActivoId, tab}.
   const [pilaNav, setPilaNav] = useState([]);
+  // v8.109.1: pantalla a la que vuelve «Volver» del detalle de obra cuando se abrió desde ahí
+  // (Plan por maestro). Se olvida en cuanto se sale del detalle por otro camino.
+  const [volverDetalleA, setVolverDetalleA] = useState(null);
+  useEffect(() => { if (vista !== 'proyecto' && vista !== volverDetalleA) setVolverDetalleA(null); }, [vista, volverDetalleA]);
   const navegarA = React.useCallback((nuevaVista, opts = {}) => {
     setPilaNav(prev => [...prev, { vista, proyectoActivoId: proyectoActivo?.id || null, tab }]);
     setVista(nuevaVista);
@@ -1102,7 +1106,7 @@ export default function App() {
         {(esAdmin || tieneRol(usuario, 'almacen') || tieneRol(usuario, 'facturas')) && vista === 'importaciones' && <VistaImportaciones usuario={usuario} onVolver={esAdmin ? volverAtras : undefined} />}
         {vista === 'miVehiculo' && <MiVehiculo usuario={usuario} data={data} onRecargar={recargar} />}
         {(esAdmin || tieneRol(usuario, 'almacen')) && vista === 'rutas' && <VistaRutas usuario={usuario} data={data} onVolver={esAdmin ? volverAtras : undefined} />}
-        {esAdmin && vista === 'planObras' && <PlanObras usuario={usuario} data={data} onVolver={volverAtras} onVerProyecto={(p) => { setProyectoActivo(p); setVista('proyecto'); setTab('cronograma'); }} onRecargar={recargar} />}
+        {esAdmin && vista === 'planObras' && <PlanObras usuario={usuario} data={data} onVolver={volverAtras} onVerProyecto={(p) => { setVolverDetalleA('planObras'); setProyectoActivo(p); setVista('proyecto'); setTab('cronograma'); }} onRecargar={recargar} />}
         {tieneRol(usuario, 'owner') && vista === 'carga' && <VistaCarga usuario={usuario} data={data} onVolver={volverAtras} />}
         {vista === 'pendientes' && (
           <div className="p-4 md:p-6 max-w-3xl lg:max-w-5xl mx-auto">
@@ -1296,7 +1300,7 @@ export default function App() {
         })} />}
         {vista === 'proyecto' && proyectoActivo && (
           <DetalleProyecto usuario={usuario} proyecto={data.proyectos.find(p => p.id === proyectoActivo.id) || proyectoActivo} data={data} tab={tab} setTab={setTab}
-            onVolver={() => { setPilaNav([]); setVista(esAdmin ? 'proyectos' : 'misProyectos'); }}
+            onVolver={() => { const v = volverDetalleA; setVolverDetalleA(null); setPilaNav([]); setVista(v || (esAdmin ? 'proyectos' : 'misProyectos')); }}
             onActualizarProyecto={(pa) => withSync(() => db.actualizarProyecto(pa))}
             onRegistrarEnvio={(e) => withSync(() => db.crearEnvio({ ...e, id: 'e_' + Date.now() + Math.random() }))}
             onRegistrarEnviosLote={(es) => withSync(() => db.crearEnviosLote(es.map(e => ({ ...e, id: 'e_' + Date.now() + Math.random() }))))}

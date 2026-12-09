@@ -200,7 +200,7 @@ export default function PlanMaestros({ usuario, data, onVolver, onVerProyecto, o
         <div className={`bg-zinc-900 border rounded-card px-3 py-2 ${bloqueadas?.length ? 'border-red-600/60' : 'border-zinc-800'}`} title={(bloqueadas || []).map(p => `${p.referenciaOdoo} · ${p.cliente}`).join('\n')}>
           <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-bold">Bloqueadas por arrancar</div>
           <div className={`text-lg font-black tabular-nums ${bloqueadas?.length ? 'text-red-400' : ''}`}>{bloqueadas ? bloqueadas.length : '…'}</div>
-          <div className="text-[10px] text-zinc-500 truncate">{bloqueadas == null ? 'Cargando material y anticipos…' : bloqueadas.length ? bloqueadas.map(p => p.referenciaOdoo).join(', ') : 'Arrancan en ≤5 días con todo listo'}</div>
+          <div className="text-[10px] text-zinc-500 truncate">{bloqueadas == null ? 'Cargando material y anticipos…' : bloqueadas.length ? bloqueadas.map(p => p.referenciaOdoo).join(', ') : 'Arrancan en ≤2 días con todo listo'}</div>
         </div>
       </div>
 

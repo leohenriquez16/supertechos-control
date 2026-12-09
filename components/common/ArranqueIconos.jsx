@@ -1,6 +1,6 @@
 'use client';
 // v8.108.0: íconos de «¿Lista para arrancar?» (kanban y Plan por maestro).
-// Verde = listo, ámbar = pedido, gris = falta; en rojo si arranca en ≤5 días y le falta algo.
+// Verde = listo, ámbar = pedido, gris = falta; en rojo si arranca en ≤2 días y le falta algo.
 import React from 'react';
 
 const ARRANQUE_CLS = { ok: 'text-green-400', pedido: 'text-amber-400', falta: 'text-zinc-600 grayscale opacity-60' };

@@ -5,8 +5,11 @@ const p = { id: 'p', estado: 'aprobado', referenciaOdoo: 'ST-C5442', cliente: 'R
 const ini = (f) => ({ fecha: f });
 t('sin fuentes cargadas no muestra nada', listaParaArrancar(p, {}, ini(H), H) === null);
 t('no aplica fuera de aprobado/planificado', listaParaArrancar({ ...p, estado: 'en_ejecucion' }, { reqs: [], cobros: {}, salidas: {} }, null, H) === null);
-let a = listaParaArrancar(p, { reqs: [], cobros: {}, salidas: {} }, ini('2026-12-12'), H);
-t('nada pedido ni cobrado y arranca en 3 días → bloqueada 0/2', a.total === 2 && a.listos === 0 && a.bloqueada);
+let a = listaParaArrancar(p, { reqs: [], cobros: {}, salidas: {} }, ini('2026-12-11'), H);
+t('nada pedido ni cobrado y arranca en 2 días → bloqueada 0/2', a.total === 2 && a.listos === 0 && a.bloqueada);
+a = listaParaArrancar(p, { reqs: [], cobros: {}, salidas: {} }, ini('2026-12-20'), H);
+a = listaParaArrancar(p, { reqs: [], cobros: {}, salidas: {} }, ini('2026-12-12'), H);
+t('falta pero arranca en 3 días → todavía no bloqueada', !a.bloqueada);
 a = listaParaArrancar(p, { reqs: [], cobros: {}, salidas: {} }, ini('2026-12-20'), H);
 t('falta pero arranca en 11 días → no bloqueada', !a.bloqueada && !a.lista);
 a = listaParaArrancar(p, { reqs: [], cobros: {}, salidas: {} }, null, H);

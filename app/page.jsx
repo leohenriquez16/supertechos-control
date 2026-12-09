@@ -4356,7 +4356,7 @@ function VistaKanban({ proyectos, data, usuario, onVerProyecto, onCambiarEstadoR
             >★ Míos</button>
             <select value={filtroArranque} onChange={e => setFiltroArranque(e.target.value)} className="bg-zinc-950 border border-zinc-800 rounded-card px-2 py-1 text-white text-xs" title="Material y anticipo de las obras por arrancar">
               <option value="">Por arrancar: todas</option>
-              <option value="bloqueadas">🚫 Bloqueadas (arrancan en ≤5 días y les falta algo)</option>
+              <option value="bloqueadas">🚫 Bloqueadas (arrancan en ≤2 días y les falta algo)</option>
               <option value="listas">✅ Listas para arrancar</option>
             </select>
           </div>
@@ -4588,7 +4588,7 @@ function CardKanban({ p, data, compacto, arranque, arrastrando, hover, onHover, 
             <span aria-hidden>📅</span><span className="truncate">{inicio.texto}</span>
           </div>
         )}
-        {/* v8.108.0: ¿Lista para arrancar? — verde listo, ámbar pedido, gris falta; rojo si arranca en ≤5 días y falta algo */}
+        {/* v8.108.0: ¿Lista para arrancar? — verde listo, ámbar pedido, gris falta; rojo si arranca en ≤2 días y falta algo */}
         {arranque && <ArranqueIconos a={arranque} />}
 
         {/* Progress bar inline (solo en estados de ejecución/finalizado) */}

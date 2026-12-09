@@ -1,0 +1,17 @@
+import { fechaInicioObra } from '../lib/helpers/fechaInicioObra.js';
+let ok = 0, ko = 0; const t = (n, c) => { if (c) ok++; else { ko++; console.error('FALLA:', n); } };
+const H = '2026-12-09';
+t('aprobada sin fecha', fechaInicioObra({ estado: 'aprobado' }, H).tipo === 'sin_fecha');
+t('planificada vencida', fechaInicioObra({ estado: 'planificado', fechaEstimadaInicio: '2026-12-07' }, H).tipo === 'vencida');
+t('vencida texto', fechaInicioObra({ estado: 'planificado', fecha_inicio: '2026-12-08' }, H).detalle.includes('hace 1 día '));
+t('hoy', fechaInicioObra({ estado: 'aprobado', fechaEstimadaInicio: H }, H).tipo === 'hoy');
+t('mañana', fechaInicioObra({ estado: 'aprobado', fechaEstimadaInicio: '2026-12-10' }, H).tipo === 'manana');
+const px = fechaInicioObra({ estado: 'planificado', fechaEstimadaInicio: '2026-12-14' }, H);
+t('próxima', px.tipo === 'proxima' && px.texto === 'Inicia 14 dic' && px.dias === 5);
+t('toma la mayor (reprogramada)', fechaInicioObra({ estado: 'planificado', fechaEstimadaInicio: '2026-09-28', fecha_inicio: '2026-12-20' }, H).fecha === '2026-12-20');
+t('año distinto lleva año', fechaInicioObra({ estado: 'aprobado', fechaEstimadaInicio: '2027-01-05' }, H).texto === 'Inicia 5 ene 27');
+t('en ejecución = real', fechaInicioObra({ estado: 'en_ejecucion', fecha_inicio: '2026-11-18' }, H).texto === 'Inició 18 nov');
+t('fecha absurda ignorada', fechaInicioObra({ estado: 'parado', fecha_inicio: '0006-05-02' }, H) === null);
+t('absurda pre-arranque = sin fecha', fechaInicioObra({ estado: 'aprobado', fechaEstimadaInicio: '0002-04-23' }, H).tipo === 'sin_fecha');
+t('ISO completo', fechaInicioObra({ estado: 'aprobado', fechaEstimadaInicio: '2026-12-14T00:00:00+00:00' }, H).fecha === '2026-12-14');
+console.log(`${ok} ok, ${ko} fallas`); if (ko) process.exit(1);

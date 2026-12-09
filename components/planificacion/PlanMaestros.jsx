@@ -14,13 +14,26 @@ import { calcAvanceProyecto } from '../../lib/helpers/calculos';
 import { hoyRD, fechaCorta } from '../../lib/helpers/fechaInicioObra';
 import { planificarMaestros, inicioSiAsigno, finHabil, diasEntre, sumarDias, FACTOR_RITMO } from '../../lib/helpers/planMaestros';
 
-const SEMANAS = 8;
+const DIAS_SEM = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
+const MESES_L = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+const diaSem = (f) => new Date(f + 'T12:00:00Z').getUTCDay();
+const primeroDeMes = (f) => f.slice(0, 8) + '01';
+const sumarMeses = (f, n) => { const [a, m] = f.split('-').map(Number); const d = new Date(Date.UTC(a, m - 1 + n, 1)); return d.toISOString().slice(0, 10); };
+// v8.107.0: escalas de la línea de tiempo — Semana (día a día), Mes (calendario), 8 semanas (panorama)
+const ESCALAS = {
+  semana: { label: 'Semana', inicio: (f) => lunesDe(f), dias: () => 7, mover: (f, n) => sumarDias(f, 7 * n), paso: 'sem' },
+  mes: { label: 'Mes', inicio: (f) => primeroDeMes(f), dias: (d) => diasEntre(d, sumarMeses(d, 1)), mover: (f, n) => sumarMeses(f, n), paso: 'mes' },
+  ocho: { label: '8 semanas', inicio: (f) => lunesDe(f), dias: () => 56, mover: (f, n) => sumarDias(f, 28 * n), paso: '4 sem' },
+};
 const lunesDe = (f) => { const d = new Date(f + 'T12:00:00Z'); return sumarDias(f, -((d.getUTCDay() + 6) % 7)); };
 const fmtM2 = (n) => Math.round(n).toLocaleString('es-DO');
 
 export default function PlanMaestros({ usuario, data, onVolver, onVerProyecto, onRecargar }) {
   const hoy = hoyRD();
-  const [desde, setDesde] = useState(lunesDe(hoy));
+  const [escala, setEscala] = useState('mes');
+  const [desde, setDesde] = useState(primeroDeMes(hoy));
+  const E = ESCALAS[escala];
+  const cambiarEscala = (k) => { setEscala(k); setDesde(ESCALAS[k].inicio(hoy)); };
   const [asignando, setAsignando] = useState(null); // { p, maestroId }
   const [guardando, setGuardando] = useState(false);
   const [verSites, setVerSites] = useState(false);
@@ -35,8 +48,15 @@ export default function PlanMaestros({ usuario, data, onVolver, onVerProyecto, o
     },
   }), [data.proyectos, data.reportes, data.personal, data.sistemas, hoy]);
 
-  const total = SEMANAS * 7;
-  const semanas = Array.from({ length: SEMANAS }, (_, i) => sumarDias(desde, i * 7));
+  const total = E.dias(desde);
+  const hasta = sumarDias(desde, total - 1);
+  // Marcas de la cabecera: cada día en Semana; cada lunes (y el 1ro) en Mes y 8 semanas
+  const marcas = Array.from({ length: total }, (_, i) => sumarDias(desde, i))
+    .filter((f, i) => escala === 'semana' || i === 0 || diaSem(f) === 1)
+    .map(f => ({ f, left: (diasEntre(desde, f) / total) * 100,
+      label: escala === 'semana' ? `${DIAS_SEM[diaSem(f)]} ${Number(f.slice(8))}` : fechaCorta(f, hoy) }));
+  const domingos = escala === 'ocho' ? [] : Array.from({ length: total }, (_, i) => sumarDias(desde, i)).filter(f => diaSem(f) === 0);
+  const tituloVentana = escala === 'mes' ? `${MESES_L[Number(desde.slice(5, 7)) - 1]} ${desde.slice(0, 4)}` : `${fechaCorta(desde, hoy)} – ${fechaCorta(hasta, hoy)}`;
   const pos = (ini, fin) => {
     const a = Math.max(0, diasEntre(desde, ini)), b = Math.min(total, diasEntre(desde, fin) + 1);
     if (b <= 0 || a >= total) return null;
@@ -94,9 +114,14 @@ export default function PlanMaestros({ usuario, data, onVolver, onVerProyecto, o
           </div>
         </div>
         <div className="flex items-center gap-1.5">
-          <button onClick={() => setDesde(sumarDias(desde, -28))} className="border border-zinc-700 hover:border-blue-500 text-zinc-300 text-xs font-bold px-3 py-1.5 rounded-card">← 4 sem</button>
-          <button onClick={() => setDesde(lunesDe(hoy))} className="border border-zinc-700 hover:border-blue-500 text-zinc-300 text-xs font-bold px-3 py-1.5 rounded-card">Hoy</button>
-          <button onClick={() => setDesde(sumarDias(desde, 28))} className="border border-zinc-700 hover:border-blue-500 text-zinc-300 text-xs font-bold px-3 py-1.5 rounded-card">4 sem →</button>
+          <div className="flex border border-zinc-700 rounded-card overflow-hidden mr-1">
+            {Object.entries(ESCALAS).map(([k, v]) => (
+              <button key={k} onClick={() => cambiarEscala(k)} className={`text-xs font-bold px-3 py-1.5 ${escala === k ? 'bg-blue-600 text-white' : 'text-zinc-300 hover:bg-zinc-800'}`}>{v.label}</button>
+            ))}
+          </div>
+          <button onClick={() => setDesde(E.mover(desde, -1))} className="border border-zinc-700 hover:border-blue-500 text-zinc-300 text-xs font-bold px-3 py-1.5 rounded-card">← {E.paso}</button>
+          <button onClick={() => setDesde(E.inicio(hoy))} className="border border-zinc-700 hover:border-blue-500 text-zinc-300 text-xs font-bold px-3 py-1.5 rounded-card">Hoy</button>
+          <button onClick={() => setDesde(E.mover(desde, 1))} className="border border-zinc-700 hover:border-blue-500 text-zinc-300 text-xs font-bold px-3 py-1.5 rounded-card">{E.paso} →</button>
         </div>
       </div>
 
@@ -105,9 +130,9 @@ export default function PlanMaestros({ usuario, data, onVolver, onVerProyecto, o
         <div className="flex-1 min-w-0 bg-zinc-900 border border-zinc-800 rounded-card p-3 overflow-x-auto">
           <div className="min-w-[760px]">
             <div className="flex border-b border-zinc-800 pb-1 mb-1">
-              <div className="w-[170px] shrink-0 text-[10px] text-zinc-500 font-bold uppercase">Maestro</div>
-              <div className="flex-1 flex">
-                {semanas.map(s => <div key={s} className="text-[10px] text-zinc-500 font-bold" style={{ width: `${100 / SEMANAS}%` }}>{fechaCorta(s, hoy)}</div>)}
+              <div className="w-[170px] shrink-0 text-[10px] text-zinc-500 font-bold uppercase">Maestro <span className="normal-case font-normal">· {tituloVentana}</span></div>
+              <div className="flex-1 relative h-4">
+                {marcas.map(m => <div key={m.f} className={`absolute text-[10px] font-bold whitespace-nowrap ${m.f === hoy ? 'text-red-400' : 'text-zinc-500'}`} style={{ left: `${m.left}%` }}>{m.label}</div>)}
               </div>
             </div>
             {plan.maestros.map(m => {
@@ -125,6 +150,8 @@ export default function PlanMaestros({ usuario, data, onVolver, onVerProyecto, o
                     {m.paradas.length > 0 && <div className="text-[10px] text-amber-400" title={m.paradas.map(p => p.referenciaOdoo).join(', ')}>⏸ {m.paradas.length} parada{m.paradas.length === 1 ? '' : 's'}</div>}
                   </div>
                   <div className="flex-1 relative min-h-[48px]">
+                    {domingos.map(f => <div key={f} className="absolute top-0 bottom-0 bg-zinc-800/40" style={{ left: `${(diasEntre(desde, f) / total) * 100}%`, width: `${100 / total}%` }} />)}
+                    {marcas.map(mk => <div key={mk.f} className="absolute top-0 bottom-0 w-px bg-zinc-800" style={{ left: `${mk.left}%` }} />)}
                     {hoyPct >= 0 && hoyPct <= 100 && <div className="absolute top-0 bottom-0 w-px bg-red-500/60 z-10" style={{ left: `${hoyPct}%` }} />}
                     {m.enCurso.map(c => { const s = pos(c.ini, c.fin); return s && (
                       <button key={c.p.id} onClick={() => onVerProyecto?.(c.p)} style={s}

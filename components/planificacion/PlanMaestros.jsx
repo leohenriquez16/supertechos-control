@@ -15,7 +15,7 @@ import { hoyRD, fechaCorta } from '../../lib/helpers/fechaInicioObra';
 import { planificarMaestros, inicioSiAsigno, finHabil, diasEntre, sumarDias, FACTOR_RITMO, esLaborable, FERIADOS } from '../../lib/helpers/planMaestros';
 import { listaParaArrancar } from '../../lib/helpers/listaArranque';
 import { fechaInicioObra } from '../../lib/helpers/fechaInicioObra';
-import { useFuentesArranque, fuentesDe } from '../../lib/hooks/useFuentesArranque';
+import { useFuentesArranque, fuentesDe, fuentesCompletas } from '../../lib/hooks/useFuentesArranque';
 import ArranqueIconos from '../common/ArranqueIconos';
 import { FAMILIAS, CORTO, familiasDeObra, experienciaMaestros, aptitud, especialidades } from '../../lib/helpers/familiasSistema';
 
@@ -97,6 +97,7 @@ export default function PlanMaestros({ usuario, data, onVolver, onVerProyecto, o
     };
   }, [plan, hoy, exp, data.sistemas]);
   const textoArranque = (p) => { const a = arranqueDe(p); return !a ? '' : a.lista ? ' · ✅ lista' : a.bloqueada ? ` · 🚫 falta ${a.faltan.map(i => i.k).join(' y ')}` : ` · ${a.listos}/${a.total} listo`; };
+  const sinDatosOdoo = !!fuentes && !fuentesCompletas(fuentes);
   const bloqueadas = fuentes ? (data.proyectos || []).filter(p => !p.archivado && arranqueDe(p)?.bloqueada) : null;
 
   const total = E.dias(desde);
@@ -200,7 +201,7 @@ export default function PlanMaestros({ usuario, data, onVolver, onVerProyecto, o
         <div className={`bg-zinc-900 border rounded-card px-3 py-2 ${bloqueadas?.length ? 'border-red-600/60' : 'border-zinc-800'}`} title={(bloqueadas || []).map(p => `${p.referenciaOdoo} · ${p.cliente}`).join('\n')}>
           <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-bold">Bloqueadas por arrancar</div>
           <div className={`text-lg font-black tabular-nums ${bloqueadas?.length ? 'text-red-400' : ''}`}>{bloqueadas ? bloqueadas.length : '…'}</div>
-          <div className="text-[10px] text-zinc-500 truncate">{bloqueadas == null ? 'Cargando material y anticipos…' : bloqueadas.length ? bloqueadas.map(p => p.referenciaOdoo).join(', ') : 'Arrancan en ≤2 días con todo listo'}</div>
+          <div className="text-[10px] text-zinc-500 truncate">{bloqueadas == null ? 'Cargando material y anticipos…' : sinDatosOdoo ? '⚠ No cargaron los datos de Odoo: este número puede estar incompleto' : bloqueadas.length ? bloqueadas.map(p => p.referenciaOdoo).join(', ') : 'Arrancan en ≤2 días con todo listo'}</div>
         </div>
       </div>
 

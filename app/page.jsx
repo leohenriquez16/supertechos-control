@@ -25,7 +25,7 @@ import { toast } from '../lib/toast';
 import { formatRD, formatNum, formatFecha, formatFechaCorta, formatFechaLarga } from '../lib/helpers/formato';
 import { fechaInicioObra, hoyRD } from '../lib/helpers/fechaInicioObra'; // v8.106.0: fecha de inicio en tarjeta y encabezado
 import { listaParaArrancar } from '../lib/helpers/listaArranque'; // v8.108.0
-import { useFuentesArranque, fuentesDe } from '../lib/hooks/useFuentesArranque';
+import { useFuentesArranque, fuentesDe, fuentesCompletas } from '../lib/hooks/useFuentesArranque';
 import ArranqueIconos from '../components/common/ArranqueIconos';
 import { reporteParecido } from '../lib/helpers/excesoM2'; // v8.77.0: aviso de reporte duplicado
 import { refsDeObra } from '../lib/helpers/refsObra'; // v8.77.0: cotización original + sub-cotizaciones
@@ -4383,6 +4383,8 @@ function VistaKanban({ proyectos, data, usuario, onVerProyecto, onCambiarEstadoR
             {filtroSupervisor && <Chip onRemove={() => setFiltroSupervisor('')}>Sup: {getPersona(data.personal, filtroSupervisor)?.nombre || '—'}</Chip>}
             {misProyectos && <Chip onRemove={() => setMisProyectos(false)}>Mis proyectos</Chip>}
             {filtroArranque && <Chip onRemove={() => setFiltroArranque('')}>{filtroArranque === 'listas' ? 'Listas para arrancar' : 'Bloqueadas'}</Chip>}
+            {filtroArranque && !fuentesArranque && <span className="text-[10px] text-zinc-400">Cargando material y anticipos…</span>}
+            {filtroArranque && fuentesArranque && !fuentesCompletas(fuentesArranque) && <span className="text-[10px] text-amber-400">⚠ No cargaron los datos de Odoo: la lista puede estar incompleta</span>}
             <button onClick={limpiarFiltros} className="text-zinc-500 hover:text-white text-[10px] ml-1">Limpiar todo</button>
           </div>
         )}

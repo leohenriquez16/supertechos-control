@@ -35,4 +35,9 @@ const pc = planificarMaestros({ proyectos: [{ id: 'q', estado: 'planificado', ma
 t('plan en feriado no es choque', !pc.maestros.find(m => m.id === 'm1').cola[0].choque);
 const pi = planificarMaestros({ proyectos: [{ id: 'z', estado: 'parado', maestroId: 'viejo', areas: [] }], reportes: [], personal: [...personal, { id: 'viejo', nombre: 'Ex', roles: ['maestro'], activo: false }], hoy: H, avanceDe: () => 0 });
 t('parada de maestro inactivo no crea fila', !pi.maestros.some(m => m.id === 'viejo') && pi.paradasHuerfanas.length === 1);
+const dos = planificarMaestros({ proyectos: [hist,
+  { id: 'e1', estado: 'en_ejecucion', maestroId: 'm1', fecha_inicio: '2026-12-01', areas: [{ id: 'a', m2: 150, sistemaId: 's' }] },
+  { id: 'e2', estado: 'en_ejecucion', maestroId: 'm1', fecha_inicio: '2026-12-02', areas: [{ id: 'a', m2: 150, sistemaId: 's' }] }], reportes: reps, personal, hoy: H, avanceDe: () => 0 });
+const d1 = dos.maestros.find(m => m.id === 'm1');
+t('2da obra en ejecución arranca al día hábil siguiente (sin hueco)', d1.enCurso[0].fin === '2026-12-10' && d1.enCurso[1].ini === '2026-12-11');
 console.log(`${ok} ok, ${ko} fallas`); if (ko) process.exit(1);

@@ -23,6 +23,7 @@ import { APP_VERSION, EMPRESAS_RECEPTORAS } from '../lib/constants';
 import { TIPOS_GARANTIA, getTipoGarantia, serviciosDeTipo, tipoSugeridoParaSistema } from '../lib/garantiasCatalogo';
 import { toast } from '../lib/toast';
 import { formatRD, formatNum, formatFecha, formatFechaCorta, formatFechaLarga } from '../lib/helpers/formato';
+import { fechaInicioObra } from '../lib/helpers/fechaInicioObra'; // v8.106.0: fecha de inicio en tarjeta y encabezado
 import { reporteParecido } from '../lib/helpers/excesoM2'; // v8.77.0: aviso de reporte duplicado
 import { refsDeObra } from '../lib/helpers/refsObra'; // v8.77.0: cotización original + sub-cotizaciones
 import {
@@ -4245,6 +4246,12 @@ function VistaKanban({ proyectos, data, usuario, onVerProyecto, onCambiarEstadoR
         g.proyectos.push(p);
         g.total += calcValorYAvance(p).valor;
       });
+      // v8.106.0: Aprobados por orden de aprobación, los más viejos arriba (la cola por arrancar).
+      const ap = map.get('aprobado');
+      if (ap) {
+        const fAprob = (p) => String(p.fechaAprobacion || p.createdAt || '9999').slice(0, 10);
+        ap.proyectos.sort((x, y) => fAprob(x).localeCompare(fAprob(y)) || String(x.referenciaOdoo || '').localeCompare(String(y.referenciaOdoo || '')));
+      }
       return Array.from(map.values());
     }
     // Otras agrupaciones — orden por total desc
@@ -4457,6 +4464,9 @@ function ColumnaKanban({ grupo, compacto, draggingId, dropTarget, onDragOver, on
 // - faltaContacto: planificado/en_ejecucion sin contacto
 const SLA_DIAS_POR_ESTADO = { aprobado: 30, planificado: 21, en_ejecucion: 60, parado: 14, finalizado_no_entregado: 7, finalizado_recibido_conforme: 30, facturado: 30 };
 
+// v8.106.0: color del renglón de fecha de inicio según su nivel
+const FECHA_INICIO_CLS = { rojo: 'text-red-400 font-bold', ambar: 'text-amber-400 font-bold', ok: 'text-sky-400', neutro: 'text-zinc-500' };
+
 function alertasProyecto(p) {
   const alertas = [];
   const necesitaLoc = ['planificado', 'en_ejecucion'].includes(p.estado);
@@ -4480,6 +4490,7 @@ function CardKanban({ p, data, compacto, arrastrando, hover, onHover, onClick, o
   const maestro = p.maestroId ? getPersona(data.personal, p.maestroId) : null;
   const empresa = p.empresaEjecutora ? EMPRESAS_RECEPTORAS[p.empresaEjecutora] : null;
   const { alertas, dias, sla } = alertasProyecto(p);
+  const inicio = fechaInicioObra(p);
   const enEjecucion = ['en_ejecucion', 'finalizado_no_entregado', 'finalizado_recibido_conforme'].includes(p.estado);
   const progressColor = porcentaje >= 75 ? 'bg-green-500' : porcentaje >= 40 ? 'bg-yellow-500' : 'bg-red-500';
   const sla_cls = (dias != null && sla != null) ? (dias > sla ? 'text-red-400' : dias > sla * 0.7 ? 'text-amber-400' : 'text-zinc-500') : 'text-zinc-600';
@@ -4544,6 +4555,14 @@ function CardKanban({ p, data, compacto, arrastrando, hover, onHover, onClick, o
             </div>
           )}
         </div>
+
+        {/* v8.106.0: fecha de inicio — planificada antes de arrancar (roja si se venció,
+            ámbar si no tiene), real después. */}
+        {inicio && (
+          <div className={`mt-1 text-[10px] tabular-nums flex items-center gap-1 ${FECHA_INICIO_CLS[inicio.nivel]}`} title={inicio.detalle}>
+            <span aria-hidden>📅</span><span className="truncate">{inicio.texto}</span>
+          </div>
+        )}
 
         {/* Progress bar inline (solo en estados de ejecución/finalizado) */}
         {enEjecucion && (
@@ -4615,8 +4634,8 @@ function CardKanban({ p, data, compacto, arrastrando, hover, onHover, onClick, o
             {empresa && <div className="flex justify-between"><span className="text-zinc-500">Empresa:</span><span className={empresa.textColor}>{empresa.label}</span></div>}
             {supervisor && <div className="flex justify-between"><span className="text-zinc-500">Supervisor:</span><span className="truncate ml-2">{supervisor.nombre}</span></div>}
             {maestro && <div className="flex justify-between"><span className="text-zinc-500">Maestro:</span><span className="truncate ml-2">{maestro.nombre}</span></div>}
-            {p.fechaEstimadaInicio && <div className="flex justify-between"><span className="text-zinc-500">Inicio estimado:</span><span>{formatFechaCorta(p.fechaEstimadaInicio)}</span></div>}
-            {p.fecha_inicio && <div className="flex justify-between"><span className="text-zinc-500">Inicio real:</span><span>{formatFechaCorta(p.fecha_inicio)}</span></div>}
+            {inicio && <div className="flex justify-between"><span className="text-zinc-500">{inicio.tipo === 'iniciada' ? 'Inicio real:' : 'Inicio planificado:'}</span><span className={FECHA_INICIO_CLS[inicio.nivel]}>{inicio.fecha ? formatFechaCorta(inicio.fecha) : 'sin fecha'}</span></div>}
+            {inicio && inicio.tipo !== 'iniciada' && <div className="text-[10px] text-zinc-500 text-right">{inicio.detalle}</div>}
             {enEjecucion && <div className="flex justify-between"><span className="text-zinc-500">Avance:</span><span className={porcentaje >= 75 ? 'text-green-400' : porcentaje >= 40 ? 'text-yellow-400' : 'text-red-400'}>{porcentaje.toFixed(0)}%</span></div>}
           </div>
           {alertas.length > 0 && (
@@ -5193,6 +5212,7 @@ function DetalleProyecto({ usuario, proyecto, data, tab, setTab, onVolver, onAct
   }, [data.reportes, data.sistemas, proyecto]);
   const supervisor = getPersona(data.personal, proyecto.supervisorId);
   const maestro = getPersona(data.personal, proyecto.maestroId);
+  const inicioObra = fechaInicioObra(proyecto); // v8.106.0
   const materiales = calcMateriales(proyecto, data.reportes, data.envios, sistema);
   const esAdmin = tieneRol(usuario, 'admin');
   const esSupervisorDelProyecto = !esAdmin && proyecto.supervisorId === usuario.id;
@@ -5265,6 +5285,21 @@ function DetalleProyecto({ usuario, proyecto, data, tab, setTab, onVolver, onAct
         <h1 className="text-2xl sm:text-3xl font-black tracking-tight leading-tight">{proyecto.cliente}</h1>
         <div className="text-sm text-zinc-400 mt-0.5">{proyecto.referenciaProyecto || proyecto.nombre}</div>
         <div className="flex flex-wrap gap-3 mt-3 text-xs text-zinc-400">{supervisor && <span>👔 <span className="text-zinc-200 font-bold">{supervisor.nombre}</span></span>}{maestro && <span>🔨 <span className="text-zinc-200 font-bold">{maestro.nombre}</span></span>}</div>
+        {/* v8.106.0: fecha de inicio a la vista. Antes de arrancar es la planificada (la que se le
+            comunica al cliente); el admin la cambia con un clic. */}
+        {inicioObra && (
+          <div className="mt-2">
+            {esAdmin && inicioObra.tipo !== 'iniciada' ? (
+              <button type="button" onClick={() => setModalEditar(true)} title="Cambiar la fecha planificada" className={`inline-flex items-center gap-1.5 text-xs border rounded-full px-2.5 py-1 hover:bg-zinc-800 ${FECHA_INICIO_CLS[inicioObra.nivel]} ${inicioObra.nivel === 'rojo' ? 'border-red-800' : inicioObra.nivel === 'ambar' ? 'border-amber-800' : 'border-zinc-700'}`}>
+                📅 {inicioObra.texto}<span className="text-zinc-500 font-normal">· {inicioObra.detalle}</span><Edit2 className="w-3 h-3 text-zinc-500" />
+              </button>
+            ) : (
+              <span className={`inline-flex items-center gap-1.5 text-xs border border-zinc-800 rounded-full px-2.5 py-1 ${FECHA_INICIO_CLS[inicioObra.nivel]}`}>
+                📅 {inicioObra.texto}{inicioObra.tipo !== 'iniciada' && <span className="text-zinc-500 font-normal">· {inicioObra.detalle}</span>}
+              </span>
+            )}
+          </div>
+        )}
         <SelectorUbicacionProyecto proyecto={proyecto} esAdmin={esAdmin} onRecargar={onRecargar} />
       </div>
 

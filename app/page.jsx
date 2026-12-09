@@ -4185,7 +4185,7 @@ function VistaKanban({ proyectos, data, usuario, onVerProyecto, onCambiarEstadoR
   const [misProyectos, setMisProyectos] = useState(false);
   const [agruparPor, setAgruparPor] = useState('estado'); // estado | supervisor | empresa | sistema
   // v8.108.0: «¿Lista para arrancar?» en Aprobado/Planificado (material + anticipo)
-  const fuentesArranque = useFuentesArranque(proyectos);
+  const fuentesArranque = useFuentesArranque(data.proyectos);
   const [filtroArranque, setFiltroArranque] = useState(''); // '' | 'listas' | 'bloqueadas'
   const arranqueDe = React.useCallback((p) => listaParaArrancar(p, fuentesDe(fuentesArranque, p), fechaInicioObra(p), hoyRD()), [fuentesArranque]);
   const [densidadKb, setDensidadKb] = useState(() => {

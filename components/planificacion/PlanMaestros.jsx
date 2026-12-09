@@ -58,23 +58,24 @@ export default function PlanMaestros({ usuario, data, onVolver, onVerProyecto, o
 
   // v8.108.0: capacidad contra demanda
   const resumen = useMemo(() => {
+    const activos = plan.maestros.filter(m => m.activo);
     const fin4 = sumarDias(hoy, 27);
     let habiles4 = 0; for (let i = 0; i < 28; i++) if (esLaborable(sumarDias(hoy, i))) habiles4++;
     let ocupados = 0;
-    for (const m of plan.maestros) {
+    for (const m of activos) {
       for (const b of [...m.enCurso, ...m.cola]) {
         const a = b.ini > hoy ? b.ini : hoy, z = b.fin < fin4 ? b.fin : fin4;
         for (let d = a; d <= z; d = sumarDias(d, 1)) if (esLaborable(d)) ocupados++;
       }
     }
-    const libresSinObra = plan.maestros.filter(m => !m.enCurso.length && !m.cola.length);
+    const libresSinObra = activos.filter(m => !m.enCurso.length && !m.cola.length);
     const diasPorAsignar = plan.porAsignar.reduce((s, x) => s + x.dias, 0);
     const m2PorAsignar = plan.porAsignar.reduce((s, x) => s + x.m2Pendientes, 0);
-    const n = Math.max(1, plan.maestros.length);
+    const n = Math.max(1, activos.length);
     return {
       ocupacion: Math.round((ocupados / Math.max(1, habiles4 * n)) * 100),
       libresSinObra, diasPorAsignar, m2PorAsignar,
-      semanasCola: diasPorAsignar / n / 6,
+      semanasCola: diasPorAsignar / n / 6, nActivos: activos.length,
     };
   }, [plan, hoy]);
   const textoArranque = (p) => { const a = arranqueDe(p); return !a ? '' : a.lista ? ' · ✅ lista' : a.bloqueada ? ` · 🚫 falta ${a.faltan.map(i => i.k).join(' y ')}` : ` · ${a.listos}/${a.total} listo`; };
@@ -99,7 +100,8 @@ export default function PlanMaestros({ usuario, data, onVolver, onVerProyecto, o
   const nombreObra = (p) => p.cliente || p.nombre || p.referenciaOdoo;
   const refObra = (p) => p.referenciaProyecto || (p.nombre && p.nombre !== p.cliente ? p.nombre : '');
   // v8.107.0: la barra dice qué obra es — ref + cliente arriba, ref de la obra y dato abajo
-  const Etiqueta = ({ p, dato }) => (
+  // funciones (no componentes): definidas en el render, como componente se remontarían en cada render
+  const etiqueta = (p, dato) => (
     <span className="block leading-[13px]">
       <span className="block truncate"><span className="font-mono opacity-80">{p.referenciaOdoo}</span> · {nombreObra(p)}</span>
       <span className="block truncate font-normal opacity-80">{[refObra(p), dato].filter(Boolean).join(' · ')}</span>
@@ -114,7 +116,7 @@ export default function PlanMaestros({ usuario, data, onVolver, onVerProyecto, o
     if (!maestroSel) { alert('Escoge el maestro.'); return; }
     setGuardando(true);
     try {
-      await db.actualizarProyecto({ ...asignando.p, maestroId: maestroSel.id, fechaEstimadaInicio: iniSel });
+      await db.asignarMaestroProyecto(asignando.p.id, maestroSel.id, iniSel);
       setAsignando(null);
       await onRecargar?.();
     } catch (e) { alert('Error: ' + (e?.message || e)); }
@@ -123,8 +125,8 @@ export default function PlanMaestros({ usuario, data, onVolver, onVerProyecto, o
 
   const abrirAsignar = (item, maestroId = '') => setAsignando({ p: item.p, dias: item.dias, maestroId });
 
-  const TarjetaCola = ({ item }) => (
-    <button draggable onDragStart={() => setArrastrando(item)} onDragEnd={() => setArrastrando(null)}
+  const tarjetaCola = (item) => (
+    <button key={item.p.id} draggable onDragStart={() => setArrastrando(item)} onDragEnd={() => setArrastrando(null)}
       onClick={() => abrirAsignar(item)}
       className="w-full text-left bg-zinc-950 border border-zinc-800 hover:border-blue-500 rounded-card px-2.5 py-1.5">
       <div className="text-[10px] font-mono text-zinc-500">{item.p.referenciaOdoo}</div>
@@ -164,7 +166,7 @@ export default function PlanMaestros({ usuario, data, onVolver, onVerProyecto, o
         <div className="bg-zinc-900 border border-zinc-800 rounded-card px-3 py-2">
           <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-bold">Por asignar</div>
           <div className="text-lg font-black tabular-nums">{plan.porAsignar.length} obras · {fmtM2(resumen.m2PorAsignar)} m²</div>
-          <div className="text-[10px] text-zinc-500">~{resumen.diasPorAsignar} días de trabajo · {resumen.semanasCola.toFixed(1)} sem. repartidas entre {plan.maestros.length} maestros{plan.sites.length ? ` · + ${plan.sites.length} Sites` : ''}</div>
+          <div className="text-[10px] text-zinc-500">~{resumen.diasPorAsignar} días de trabajo · {resumen.semanasCola.toFixed(1)} sem. repartidas entre {resumen.nActivos} maestros{plan.sites.length ? ` · + ${plan.sites.length} Sites` : ''}</div>
         </div>
         <div className={`bg-zinc-900 border rounded-card px-3 py-2 ${resumen.libresSinObra.length ? 'border-amber-600/60' : 'border-zinc-800'}`} title={resumen.libresSinObra.map(m => m.nombre).join('\n')}>
           <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-bold">Maestros sin obra</div>
@@ -215,13 +217,13 @@ export default function PlanMaestros({ usuario, data, onVolver, onVerProyecto, o
                       <button key={c.p.id} onClick={() => onVerProyecto?.(c.p)} style={s}
                         title={`${c.p.referenciaOdoo} ${nombreObra(c.p)} · ${Math.round(c.pct)}% · faltan ${fmtM2(c.m2Pendientes)} m² · fin estimado ${fechaCorta(c.fin, hoy)}`}
                         className="absolute top-1.5 h-[34px] rounded-card bg-blue-600/80 border border-blue-400 text-white text-[10px] font-bold px-1.5 text-left overflow-hidden hover:brightness-125">
-                        <Etiqueta p={c.p} dato={`${Math.round(c.pct)}% · fin ${fechaCorta(c.fin, hoy)}`} />
+                        {etiqueta(c.p, `${Math.round(c.pct)}% · fin ${fechaCorta(c.fin, hoy)}`)}
                       </button>); })}
                     {m.cola.map(c => { const s = pos(c.ini, c.fin); return s && (
                       <button key={c.p.id} onClick={() => onVerProyecto?.(c.p)} style={s}
                         title={`${c.p.referenciaOdoo} ${nombreObra(c.p)} · ${fmtM2(c.m2Pendientes)} m² · inicio estimado ${fechaCorta(c.ini, hoy)}${c.choque ? ` · tenía fecha ${fechaCorta(c.plan, hoy)} pero el maestro no se libera hasta entonces` : ''}${c.vencida ? ` · su fecha (${fechaCorta(c.plan, hoy)}) ya pasó` : ''}`}
                         className={`absolute top-1.5 h-[34px] rounded-card border border-dashed text-[10px] font-bold px-1.5 text-left overflow-hidden hover:brightness-125 ${c.vencida || c.choque ? 'border-red-500 bg-red-950/50 text-red-300' : 'border-zinc-500 bg-zinc-800/60 text-zinc-200'}`}>
-                        <Etiqueta p={c.p} dato={`inicia ${fechaCorta(c.ini, hoy)}${textoArranque(c.p)}`} />
+                        {etiqueta(c.p, `inicia ${fechaCorta(c.ini, hoy)}${textoArranque(c.p)}`)}
                       </button>); })}
                   </div>
                 </div>
@@ -243,7 +245,7 @@ export default function PlanMaestros({ usuario, data, onVolver, onVerProyecto, o
             <div className="text-[10px] text-zinc-500 mb-2">Las más viejas arriba. Arrástrala a un maestro o tócala para asignar.</div>
             <div className="space-y-1.5">
               {plan.porAsignar.length === 0 && <div className="text-xs text-zinc-500">Nada por asignar.</div>}
-              {plan.porAsignar.map(item => <TarjetaCola key={item.p.id} item={item} />)}
+              {plan.porAsignar.map(tarjetaCola)}
             </div>
           </div>
           {plan.sites.length > 0 && (
@@ -253,7 +255,7 @@ export default function PlanMaestros({ usuario, data, onVolver, onVerProyecto, o
                 {verSites ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
               </button>
               <div className="text-[10px] text-zinc-500 mt-1">Se programan en bloque desde Programas; aquí se pueden asignar una a una.</div>
-              {verSites && <div className="space-y-1.5 mt-2">{plan.sites.map(item => <TarjetaCola key={item.p.id} item={item} />)}</div>}
+              {verSites && <div className="space-y-1.5 mt-2">{plan.sites.map(tarjetaCola)}</div>}
             </div>
           )}
           {paradasTot > 0 && (

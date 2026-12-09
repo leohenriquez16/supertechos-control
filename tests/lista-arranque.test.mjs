@@ -18,5 +18,7 @@ t('salida de almacén en Odoo = material ok → lista', a.lista && !a.bloqueada)
 a = listaParaArrancar({ ...p, cliente: 'TOWERS & SITES' }, { reqs: [{ estado: 'entregada' }], cobros: {}, salidas: {} }, ini(H), H);
 t('Sites no lleva anticipo', a.total === 1 && a.lista);
 a = listaParaArrancar(p, { reqs: [], cobros: null, salidas: null }, ini(H), H);
-t('Odoo caído: solo material del ERP', a.total === 1 && a.items[0].k === 'material');
+t('Odoo caído: no opina (no marca falta en falso)', a === null);
+a = listaParaArrancar(p, { reqs: [], cobros: {}, salidas: null }, ini(H), H);
+t('salidas caídas: solo anticipo', a.total === 1 && a.items[0].k === 'anticipo');
 console.log(`${ok} ok, ${ko} fallas`); if (ko) process.exit(1);

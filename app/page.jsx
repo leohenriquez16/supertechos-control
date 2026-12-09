@@ -4246,6 +4246,12 @@ function VistaKanban({ proyectos, data, usuario, onVerProyecto, onCambiarEstadoR
         g.proyectos.push(p);
         g.total += calcValorYAvance(p).valor;
       });
+      // v8.106.0: Aprobados por orden de aprobación, los más viejos arriba (la cola por arrancar).
+      const ap = map.get('aprobado');
+      if (ap) {
+        const fAprob = (p) => String(p.fechaAprobacion || p.createdAt || '9999').slice(0, 10);
+        ap.proyectos.sort((x, y) => fAprob(x).localeCompare(fAprob(y)) || String(x.referenciaOdoo || '').localeCompare(String(y.referenciaOdoo || '')));
+      }
       return Array.from(map.values());
     }
     // Otras agrupaciones — orden por total desc

@@ -8,6 +8,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { X, Check, Trash2, Camera, Loader2 } from 'lucide-react';
 import { lentesDisponibles } from '../../lib/helpers/camaraLentes';
+import { seguirOrientacion, canvasGirado } from '../../lib/helpers/orientacionCamara';
 
 export const camaraEnVivoDisponible = () =>
   typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia && typeof window !== 'undefined' && window.isSecureContext !== false;
@@ -21,6 +22,12 @@ export default function CamaraRafaga({ titulo, maximo = null, onListo, onCerrar,
   const [pendientes, setPendientes] = useState(0); // fotos tomadas que todavía se están codificando
   const fotosRef = useRef(fotos);
   fotosRef.current = fotos;
+  // v8.120.0: cómo está agarrado el equipo al disparar (si la pantalla no gira, la foto saldría de lado).
+  const orientacionRef = useRef(null);
+  useEffect(() => {
+    orientacionRef.current = seguirOrientacion();
+    return () => orientacionRef.current?.detener();
+  }, []);
 
   // v8.98.0: lo que manda es que entre la mayor parte del área: formato 4:3 (sin el recorte del 16:9) y, si el
   // equipo tiene gran angular, abre directo en 0.5x. Calidad: la máxima que dé el teléfono en ese formato.
@@ -96,9 +103,9 @@ export default function CamaraRafaga({ titulo, maximo = null, onListo, onCerrar,
     if (!v || !v.videoWidth || lleno) return;
     // Al subir toda foto se reduce a 1600 px; aquí se guarda a 2400 px como máximo (menos memoria con muchas fotos).
     const k = Math.min(1, 2400 / Math.max(v.videoWidth, v.videoHeight));
-    const c = document.createElement('canvas');
-    c.width = Math.round(v.videoWidth * k); c.height = Math.round(v.videoHeight * k);
-    c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+    // v8.120.0: se guarda ya derecha según cómo se agarró el equipo (0 si no hay sensor o la pantalla ya giró).
+    const giro = orientacionRef.current?.giro() || 0;
+    const c = canvasGirado(v, Math.round(v.videoWidth * k), Math.round(v.videoHeight * k), giro);
     setFlash(true); setTimeout(() => setFlash(false), 120);
     try { navigator.vibrate?.(30); } catch {}
     setPendientes((n) => n + 1);

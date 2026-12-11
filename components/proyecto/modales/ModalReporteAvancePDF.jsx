@@ -325,6 +325,18 @@ export default function ModalReporteAvancePDF({ proyecto, sistema, data, usuario
     document.head.appendChild(s);
   });
 
+  // v8.109.3: escala máxima (≤2) que mantiene el canvas bajo el límite de Safari
+  // (~16.7 MP de área y 16,384 px por lado). Nunca menos de 1 (texto legible).
+  const escalaCanvasSegura = (ancho, alto) => {
+    const MAX_AREA = 16000000, MAX_LADO = 16000;
+    const s = Math.min(2, Math.sqrt(MAX_AREA / (ancho * alto)), MAX_LADO / alto);
+    return Math.max(1, Math.floor(s * 100) / 100);
+  };
+  const conTiempoLimite = (promesa, ms) => Promise.race([
+    promesa,
+    new Promise((_, rej) => setTimeout(() => rej(new Error('tardó demasiado dibujando el reporte')), ms)),
+  ]);
+
   // v8.11.1: PDF en formato Letter 8.5"x11" con ancho fijo independiente de la pantalla
   const descargarPDF = async () => {
     try {
@@ -351,21 +363,31 @@ export default function ModalReporteAvancePDF({ proyecto, sistema, data, usuario
       // Pequeña espera para que el reflow se aplique antes de capturar
       await new Promise(r => setTimeout(r, 50));
 
+      // v8.109.3: Safari (Mac/iPad) no crea canvas de más de ~16.7 MP. A escala 2 un
+      // reporte de más de ~5,100 px de alto (fotos + actividad + rentabilidad) se pasaba
+      // y el PDF se quedaba en «Generando PDF…». Bajamos la escala lo justo para caber.
+      const altoPx = el.scrollHeight;
+      const escala = escalaCanvasSegura(ANCHO_LETTER_PX, altoPx);
+
       let canvas;
       try {
-        canvas = await html2canvas(el, {
-          scale: 2, // mejor calidad
+        canvas = await conTiempoLimite(html2canvas(el, {
+          scale: escala,
           useCORS: true,
           backgroundColor: '#ffffff',
           logging: false,
           width: ANCHO_LETTER_PX,
           windowWidth: ANCHO_LETTER_PX,
-          windowHeight: el.scrollHeight,
-        });
+          windowHeight: altoPx,
+        }), 90000);
       } finally {
         // Restaurar estilos originales del elemento (siempre, aunque falle html2canvas)
         el.style.width = widthOriginal;
         el.style.maxWidth = maxWidthOriginal;
+      }
+
+      if (!canvas || !canvas.width || !canvas.height || canvas.toDataURL('image/jpeg', 0.5).length < 100) {
+        throw new Error('el navegador no pudo dibujar el reporte (muy largo). Quita fotos o la actividad por día y vuelve a intentar');
       }
 
       // v8.11.1: Letter (8.5" x 11") en mm = 215.9 x 279.4

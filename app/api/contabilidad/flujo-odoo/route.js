@@ -2,9 +2,10 @@
 // v8.28.0: [Flujo de Caja] Todo lo que el tab necesita de Odoo en una llamada:
 // CxC y CxP pendientes (con vencimiento, para ubicarlas por semana), saldos en
 // libros de las cuentas de liquidez (referencia) y tasa USD del día.
+// v8.110.0: los saldos ahora son la disponibilidad por cuenta bancaria (ver lib/odoo.js).
 // El cliente llama este endpoint porque lib/odoo.js usa process.env.
 
-import { listarFacturasPendientesOdoo, listarSaldosLiquidezOdoo } from '../../../../lib/odoo';
+import { listarFacturasPendientesOdoo, listarDisponibilidadBancariaOdoo } from '../../../../lib/odoo';
 
 export const maxDuration = 60;
 
@@ -20,7 +21,7 @@ export async function GET(request) {
     const [cxcR, cxpR, saldosR] = await Promise.allSettled([
       listarFacturasPendientesOdoo(empresa, 'cxc'),
       listarFacturasPendientesOdoo(empresa, 'cxp'),
-      listarSaldosLiquidezOdoo(empresa),
+      listarDisponibilidadBancariaOdoo(empresa),
     ]);
     if (cxcR.status === 'rejected' && cxpR.status === 'rejected') {
       throw new Error(cxcR.reason?.message || 'Error consultando Odoo');
@@ -30,12 +31,12 @@ export async function GET(request) {
       ok: true,
       cxc: cxcR.status === 'fulfilled' ? cxcR.value : [],
       cxp: cxpR.status === 'fulfilled' ? cxpR.value : [],
-      saldosLibros: saldosR.status === 'fulfilled' ? saldosR.value.cuentas : [],
+      bancos: saldosR.status === 'fulfilled' ? saldosR.value.cuentas : null,
       tasaUsd: saldosR.status === 'fulfilled' ? saldosR.value.tasaUsd : null,
       advertencias: [
         ...(cxcR.status === 'rejected' ? ['CxC no disponible: ' + (cxcR.reason?.message || '')] : []),
         ...(cxpR.status === 'rejected' ? ['CxP no disponible: ' + (cxpR.reason?.message || '')] : []),
-        ...(saldosR.status === 'rejected' ? ['Saldos en libros no disponibles: ' + (saldosR.reason?.message || '')] : []),
+        ...(saldosR.status === 'rejected' ? ['Disponibilidad bancaria no disponible: ' + (saldosR.reason?.message || '')] : []),
       ],
     });
   } catch (e) {

@@ -3,7 +3,9 @@
 // v8.28.0 — Tab Flujo de Caja (Contabilidad). Réplica viva del Excel
 // "Flujo_de_caja para pagos": proyección semanal de efectivo por empresa.
 //
-//   Saldo inicial (banco REAL, editable — los libros de Odoo siguen sin conciliar)
+//   Saldo inicial (v8.110.0: disponibilidad bancaria por cuenta leída de Odoo —
+//                  los bancos se concilian a diario desde dic-2026; un ajuste manual
+//                  solo manda el día en que se hizo)
 //   + Entradas   (CxC que vence en la semana [Odoo] + cobros proyectados [manual])
 //   − Salidas    (CxP que vence en la semana [Odoo] + compromisos fijos [tabla]
 //                 + abonos a lo ya vencido [manual])
@@ -35,6 +37,23 @@ const labelSemana = (ini, fin) => {
   const mi = MES_CORTO[ini.getMonth()], mf = MES_CORTO[fin.getMonth()];
   return mi === mf ? `${ini.getDate()}–${fin.getDate()} ${mf}` : `${ini.getDate()} ${mi}–${fin.getDate()} ${mf}`;
 };
+// Días hábiles (L-V) después de `desde` hasta `hasta`, ambos yyyy-mm-dd.
+const diasHabilesEntre = (desde, hasta) => {
+  let n = 0; const fin = desdeYmd(hasta);
+  for (let d = addDias(desdeYmd(desde), 1); d <= fin; d = addDias(d, 1)) if (d.getDay() % 6 !== 0) n++;
+  return n;
+};
+// Semáforo de frescura del extracto: verde ≤1 día hábil, amarillo 2-3, rojo más o sin extracto.
+const semaforoBanco = (alDiaHasta, hoyStr) => {
+  if (!alDiaHasta) return { color: 'bg-red-500', texto: 'sin extracto', nivel: 2 };
+  const d = diasHabilesEntre(alDiaHasta, hoyStr);
+  if (d <= 1) return { color: 'bg-green-500', texto: 'al día', nivel: 0 };
+  if (d <= 3) return { color: 'bg-yellow-500', texto: `${d} días hábiles de atraso`, nivel: 1 };
+  return { color: 'bg-red-500', texto: `${d} días hábiles de atraso`, nivel: 2 };
+};
+const fechaCorta = (s) => { if (!s) return '—'; const d = desdeYmd(s); return `${d.getDate()} ${MES_CORTO[d.getMonth()]}`; };
+const normTxt = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim();
+
 const fmtUS = (n) => 'US$' + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 // ── Celda de monto (verde entradas / rojo salidas / neutro) ──
@@ -49,7 +68,7 @@ function Monto({ v, tipo = 'neutro', bold = false }) {
 export default function FlujoCaja({ empresa, setEmpresa }) {
   const [ambas, setAmbas] = useState(true);
   const [horizonte, setHorizonte] = useState(4); // semanas
-  const [odoo, setOdoo] = useState({});          // { empresa: { cxc, cxp, saldosLibros, tasaUsd, advertencias } }
+  const [odoo, setOdoo] = useState({});          // { empresa: { cxc, cxp, bancos, tasaUsd, advertencias } }
   const [compromisos, setCompromisos] = useState([]);
   const [manual, setManual] = useState([]);
   const [entradas, setEntradas] = useState([]);  // entradas esperadas (avances, cubicaciones…)
@@ -62,7 +81,7 @@ export default function FlujoCaja({ empresa, setEmpresa }) {
   const [modalEntradas, setModalEntradas] = useState(null); // { empresa, semana } — entradas esperadas de esa semana
   const [detalle, setDetalle] = useState(null);      // { titulo, facturas }
   const [verCompromisos, setVerCompromisos] = useState(false);
-  const [verLibros, setVerLibros] = useState(false);
+  const [verBancos, setVerBancos] = useState(true);
   const [formComp, setFormComp] = useState(null);    // compromiso en edición/creación
 
   const hoy = useMemo(() => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; }, [refrescar]);
@@ -122,8 +141,23 @@ export default function FlujoCaja({ empresa, setEmpresa }) {
     for (const emp of Object.keys(EMPRESAS_RECEPTORAS)) {
       const cxc = odoo[emp]?.cxc || [], cxp = odoo[emp]?.cxp || [];
       const comps = compromisos.filter(c => c.empresa === emp && c.activo);
+      // Saldo inicial: disponibilidad de Odoo; el ajuste manual solo manda el día en que se hizo.
+      const bancos = Array.isArray(odoo[emp]?.bancos) ? odoo[emp].bancos : null;
+      const dispOdoo = bancos ? bancos.reduce((t, c) => t + (c.moneda === 'USD' ? c.saldo * tasa : c.saldo), 0) : null;
       const si = manualDe(emp, 'saldo_inicial');
-      const saldoInicial = enRD(si);
+      const ajusteHoy = !!(si?.actualizadoEn && ymd(new Date(si.actualizadoEn)) === hoyStr);
+      const fuenteSaldo = ajusteHoy ? 'ajuste' : dispOdoo != null ? 'odoo' : 'manual';
+      const saldoInicial = fuenteSaldo === 'odoo' ? dispOdoo : enRD(si);
+      // Un compromiso con proveedor de Odoo no se cuenta si ya hay una factura pendiente
+      // de ese proveedor por un monto parecido (±25%) que vence a ±20 días de su fecha.
+      const facturaQueLoCubre = (c, fStr, montoRD) => {
+        const key = normTxt(c.proveedorOdoo);
+        if (!key) return null;
+        const ref = desdeYmd(fStr).getTime();
+        return cxp.find(f => f.vence && normTxt(f.tercero).includes(key)
+          && Math.abs(desdeYmd(f.vence).getTime() - ref) <= 20 * 86400000
+          && Math.abs(f.pendiente - montoRD) <= 0.25 * montoRD) || null;
+      };
 
       const vencidas = (lista) => lista.filter(f => f.vence && f.vence < hoyStr);
       const cxpVencida = vencidas(cxp).reduce((s, f) => s + f.pendiente, 0);
@@ -144,7 +178,7 @@ export default function FlujoCaja({ empresa, setEmpresa }) {
         const abono = enRD(manualDe(emp, 'abono_vencido', s.iniStr));
 
         // Compromisos fijos que caen en la semana
-        const compsSem = [];
+        const compsSem = [], cubiertos = [];
         for (const c of comps) {
           const montoRD = c.moneda === 'USD' ? c.monto * tasa : c.monto;
           if (c.frecuencia === 'semanal') { compsSem.push({ ...c, montoRD }); continue; }
@@ -154,8 +188,10 @@ export default function FlujoCaja({ empresa, setEmpresa }) {
             const ultimo = new Date(ref.getFullYear(), ref.getMonth() + 1, 0).getDate();
             const fecha = new Date(ref.getFullYear(), ref.getMonth(), Math.min(c.diaMes, ultimo));
             const fStr = ymd(fecha);
-            if (fStr >= s.iniStr && fStr <= s.finStr && fStr >= hoyStr && !compsSem.some(x => x.id === c.id)) {
-              compsSem.push({ ...c, montoRD, fecha: fStr });
+            if (fStr >= s.iniStr && fStr <= s.finStr && fStr >= hoyStr && !compsSem.some(x => x.id === c.id) && !cubiertos.some(x => x.id === c.id)) {
+              const fac = facturaQueLoCubre(c, fStr, montoRD);
+              if (fac) cubiertos.push({ ...c, montoRD, fecha: fStr, factura: fac });
+              else compsSem.push({ ...c, montoRD, fecha: fStr });
             }
           }
         }
@@ -163,13 +199,13 @@ export default function FlujoCaja({ empresa, setEmpresa }) {
         const totalEntradas = cxcAuto + totalEntradasEsp;
         const salidas = cxpAuto + abono + totalComps;
         saldo = saldo + totalEntradas - salidas;
-        return { ...s, cxcAuto, cxcFacturas, entradasSem, totalEntradasEsp, totalEntradas, cxpAuto, cxpFacturas, abono, compsSem, totalComps, salidas, saldoFinal: saldo };
+        return { ...s, cxcAuto, cxcFacturas, entradasSem, totalEntradasEsp, totalEntradas, cxpAuto, cxpFacturas, abono, compsSem, cubiertos, totalComps, salidas, saldoFinal: saldo };
       });
 
       const idxNegativo = sems.findIndex(s => s.saldoFinal < 0);
       const totalSalidas = sems.reduce((t, s) => t + s.salidas, 0);
       const diasCaja = totalSalidas > 0 ? Math.round(saldoInicial / (totalSalidas / (7 * semanas.length))) : null;
-      out[emp] = { saldoInicial, si, sems, cxpVencida, cxcVencida, idxNegativo, diasCaja, totalSalidas };
+      out[emp] = { saldoInicial, si, fuenteSaldo, bancos, sems, cxpVencida, cxcVencida, idxNegativo, diasCaja, totalSalidas };
     }
     return out;
   }, [odoo, compromisos, entradas, manualDe, semanas, tasa, hoyStr]);
@@ -245,10 +281,9 @@ export default function FlujoCaja({ empresa, setEmpresa }) {
   };
 
   const advertencias = empresasSel.flatMap(k => odoo[k]?.advertencias || []);
-  const saldoViejo = empresasSel.some(k => {
-    const si = flujos[k]?.si;
-    return !si || (Date.now() - new Date(si.actualizadoEn).getTime()) > 3 * 86400000;
-  });
+  const sinOdoo = empresasSel.filter(k => flujos[k]?.fuenteSaldo === 'manual');
+  const bancosAtrasados = empresasSel.flatMap(k => (flujos[k]?.bancos || [])
+    .map(c => ({ ...c, emp: k, sem: semaforoBanco(c.alDiaHasta, hoyStr) })).filter(c => c.sem.nivel === 2));
 
   // ── Render ──
   return (
@@ -289,9 +324,15 @@ export default function FlujoCaja({ empresa, setEmpresa }) {
       {advertencias.map((a, i) => (
         <div key={i} className="bg-yellow-900/20 border border-yellow-700 rounded-card text-yellow-300 p-2 text-xs flex items-center gap-2"><AlertTriangle className="w-3.5 h-3.5 shrink-0" /> {a}</div>
       ))}
-      {saldoViejo && !loading && (
+      {sinOdoo.length > 0 && !loading && (
         <div className="bg-yellow-900/20 border border-yellow-700 rounded-card text-yellow-300 p-2 text-xs flex items-center gap-2">
-          <AlertTriangle className="w-3.5 h-3.5 shrink-0" /> El saldo bancario inicial tiene más de 3 días (o no está definido). Actualízalo con el balance real del banco — los libros de Odoo no sirven mientras la conciliación esté pendiente.
+          <AlertTriangle className="w-3.5 h-3.5 shrink-0" /> No se pudo leer la disponibilidad de Odoo ({sinOdoo.map(k => EMPRESAS_RECEPTORAS[k].short).join(', ')}): el flujo usa el último saldo capturado a mano.
+        </div>
+      )}
+      {bancosAtrasados.length > 0 && !loading && (
+        <div className="bg-yellow-900/20 border border-yellow-700 rounded-card text-yellow-300 p-2 text-xs flex items-start gap-2">
+          <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+          <span>Cuentas con extracto atrasado (más de 3 días hábiles) o sin extracto en Odoo: {bancosAtrasados.map(c => `${c.nombre} ${c.numero ? '…' + c.numero.slice(-4) : ''} (${c.alDiaHasta ? 'al ' + fechaCorta(c.alDiaHasta) : 'sin extracto'})`).join(' · ')}. Su saldo puede no reflejar los últimos movimientos.</span>
         </div>
       )}
 
@@ -306,9 +347,9 @@ export default function FlujoCaja({ empresa, setEmpresa }) {
                 {empresasSel.map(k => {
                   const f = flujos[k], info = EMPRESAS_RECEPTORAS[k];
                   return (
-                    <button key={k} onClick={() => setModal({ tipo: 'saldo_inicial', empresa: k, label: `Saldo bancario real — ${info.label}` })}
+                    <button key={k} onClick={() => setModal({ tipo: 'saldo_inicial', empresa: k, label: `Ajuste manual de hoy — ${info.label}`, ayuda: 'Reemplaza la disponibilidad de Odoo solo por hoy (mañana vuelve a leerse de Odoo). Úsalo si hubo movimientos que aún no están en Odoo y anota cuáles.' })}
                       className="w-full flex items-center justify-between text-[10px] text-zinc-400 hover:text-white group">
-                      <span><span className={`inline-block w-1.5 h-1.5 rounded-full mr-1 ${info.color}`} />{info.short}</span>
+                      <span><span className={`inline-block w-1.5 h-1.5 rounded-full mr-1 ${info.color}`} />{info.short}{f?.fuenteSaldo === 'ajuste' && <span className="ml-1 text-yellow-500">ajuste de hoy</span>}{f?.fuenteSaldo === 'manual' && <span className="ml-1 text-yellow-500">manual</span>}</span>
                       <span className="tabular-nums flex items-center gap-1">{formatRD(f?.saldoInicial || 0)} <Pencil className="w-2.5 h-2.5 opacity-0 group-hover:opacity-100" /></span>
                     </button>
                   );
@@ -349,8 +390,9 @@ export default function FlujoCaja({ empresa, setEmpresa }) {
                     <span className={`px-1.5 py-0.5 rounded text-[9px] text-white ${info.color}`}>{info.short}</span> {info.label}
                   </div>
                   <div className="text-[10px] text-zinc-500">Saldo inicial: <b className="text-zinc-300">{formatRD(f.saldoInicial)}</b>
-                    {f.si?.montoUsd > 0 && <span className="text-yellow-500 ml-1">(incl. {fmtUS(f.si.montoUsd)})</span>}
-                    <button onClick={() => setModal({ tipo: 'saldo_inicial', empresa: emp, label: `Saldo bancario real — ${info.label}` })} className="ml-1.5 text-zinc-500 hover:text-white align-middle"><Pencil className="w-3 h-3 inline" /></button>
+                    {f.fuenteSaldo !== 'odoo' && f.si?.montoUsd > 0 && <span className="text-yellow-500 ml-1">(incl. {fmtUS(f.si.montoUsd)})</span>}
+                    <span className="ml-1 text-zinc-600">({f.fuenteSaldo === 'odoo' ? 'bancos en Odoo' : f.fuenteSaldo === 'ajuste' ? 'ajuste manual de hoy' : 'manual'})</span>
+                    <button onClick={() => setModal({ tipo: 'saldo_inicial', empresa: emp, label: `Ajuste manual de hoy — ${info.label}`, ayuda: 'Reemplaza la disponibilidad de Odoo solo por hoy (mañana vuelve a leerse de Odoo). Úsalo si hubo movimientos que aún no están en Odoo y anota cuáles.' })} className="ml-1.5 text-zinc-500 hover:text-white align-middle"><Pencil className="w-3 h-3 inline" /></button>
                   </div>
                 </div>
                 <table className="w-full text-xs mt-2">
@@ -443,7 +485,7 @@ export default function FlujoCaja({ empresa, setEmpresa }) {
                       {f.sems.map(s => (
                         <td key={s.iniStr} className="px-3 py-1.5 text-right">
                           {s.totalComps > 0
-                            ? <button onClick={() => setDetalle({ titulo: `Compromisos fijos — ${s.label} — ${info.label}`, compromisos: s.compsSem, tipo: 'salida' })} className="underline decoration-dotted underline-offset-2 hover:text-white"><Monto v={s.totalComps} tipo="salida" /></button>
+                            ? <button onClick={() => setDetalle({ titulo: `Compromisos fijos — ${s.label} — ${info.label}`, compromisos: s.compsSem, cubiertos: s.cubiertos, tipo: 'salida' })} className="underline decoration-dotted underline-offset-2 hover:text-white"><Monto v={s.totalComps} tipo="salida" /></button>
                             : <Monto v={0} />}
                         </td>
                       ))}
@@ -502,7 +544,7 @@ export default function FlujoCaja({ empresa, setEmpresa }) {
             </button>
             {verCompromisos && (
               <div className="px-3 pb-3 space-y-2">
-                <div className="text-[10px] text-zinc-500">Salidas recurrentes que no viven como facturas en Odoo (nómina, tarjetas, servicios, brigadas). Montos = promedio mar–ago 2026; ajústalos cuando sepas el exacto. Agrega aquí también la caja chica de obra cuando tengas la proyección.</div>
+                <div className="text-[10px] text-zinc-500">Salidas recurrentes: nómina, TSS, préstamos, leasing, servicios, alquileres. Si el pago llega con factura, pon el proveedor como está en Odoo: cuando la factura ya esté registrada y pendiente, el flujo la toma de la CxP y no cuenta el compromiso dos veces.</div>
                 <table className="w-full text-xs">
                   <thead><tr className="text-zinc-500 border-b border-zinc-800">
                     <th className="text-left px-2 py-1.5 font-bold uppercase text-[10px]">Empresa</th>
@@ -518,7 +560,7 @@ export default function FlujoCaja({ empresa, setEmpresa }) {
                       return (
                         <tr key={c.id} className={`border-b border-zinc-800/40 ${c.activo ? '' : 'opacity-40'}`}>
                           <td className="px-2 py-1.5"><span className={`px-1.5 py-0.5 rounded text-[9px] font-black text-white ${info?.color}`}>{info?.short}</span></td>
-                          <td className="px-2 py-1.5 text-zinc-200">{c.concepto}{c.notas && <span className="block text-[9px] text-zinc-600">{c.notas}</span>}</td>
+                          <td className="px-2 py-1.5 text-zinc-200">{c.concepto}{c.proveedorOdoo && <span className="ml-1.5 text-[9px] text-zinc-500 border border-zinc-700 rounded px-1">Odoo: {c.proveedorOdoo}</span>}{c.notas && <span className="block text-[9px] text-zinc-600">{c.notas}</span>}</td>
                           <td className="px-2 py-1.5 text-right tabular-nums text-red-400 font-bold">{c.moneda === 'USD' ? fmtUS(c.monto) : formatRD(c.monto)}</td>
                           <td className="px-2 py-1.5 text-zinc-400">{c.frecuencia === 'semanal' ? 'Semanal' : `Mensual (día ${c.diaMes ?? '—'})`}</td>
                           <td className="px-2 py-1.5"><input type="checkbox" checked={c.activo} onChange={() => toggleComp(c)} className="accent-red-600" /></td>
@@ -537,34 +579,48 @@ export default function FlujoCaja({ empresa, setEmpresa }) {
             )}
           </div>
 
-          {/* Saldos en libros Odoo (referencia) */}
+          {/* Disponibilidad bancaria por cuenta (Odoo) */}
           <div className="bg-zinc-900 border border-zinc-800 rounded-card">
-            <button onClick={() => setVerLibros(v => !v)} className="w-full flex items-center justify-between px-3 py-2.5 text-xs font-bold text-zinc-300 hover:text-white">
-              <span className="flex items-center gap-2"><Landmark className="w-3.5 h-3.5 text-yellow-500" /> Saldos en libros (Odoo) — solo referencia</span>
-              {verLibros ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+            <button onClick={() => setVerBancos(v => !v)} className="w-full flex items-center justify-between px-3 py-2.5 text-xs font-bold text-zinc-300 hover:text-white">
+              <span className="flex items-center gap-2"><Landmark className="w-3.5 h-3.5 text-green-500" /> Disponibilidad bancaria por cuenta (Odoo)</span>
+              {verBancos ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
             </button>
-            {verLibros && (
+            {verBancos && (
               <div className="px-3 pb-3 space-y-2">
-                <div className="bg-yellow-900/20 border border-yellow-800 rounded-card text-yellow-300 p-2 text-[10px] flex items-center gap-2">
-                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" /> Los bancos siguen sin conciliar en Odoo, así que estos saldos NO son la disponibilidad real. Úsalos solo para comparar; el flujo usa el saldo que tú captures.
-                </div>
-                {empresasSel.map(k => (
-                  <div key={k}>
-                    <div className="text-[10px] font-bold text-zinc-400 uppercase tracking-widest mt-1 mb-0.5">{EMPRESAS_RECEPTORAS[k].label}</div>
-                    <table className="w-full text-xs">
-                      <tbody>
-                        {(odoo[k]?.saldosLibros || []).map(c => (
-                          <tr key={c.odooId} className="border-b border-zinc-800/30">
-                            <td className="px-2 py-1 text-zinc-500 font-mono text-[10px]">{c.codigo}</td>
-                            <td className="px-2 py-1 text-zinc-300">{c.nombre}</td>
-                            <td className="px-2 py-1 text-zinc-500 text-[10px]">{c.moneda}</td>
-                            <td className={`px-2 py-1 text-right tabular-nums ${c.saldoLibrosRD < 0 ? 'text-red-400' : 'text-zinc-300'}`}>{formatRD(c.saldoLibrosRD)}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                ))}
+                <div className="text-[10px] text-zinc-500">Saldo en libros de cada cuenta bancaria. Los bancos se concilian a diario, así que es el saldo del banco hasta la fecha del último extracto cargado en Odoo. Los dólares se convierten a la tasa de hoy.</div>
+                <table className="w-full text-xs">
+                  <thead><tr className="text-zinc-500 border-b border-zinc-800">
+                    <th className="text-left px-2 py-1.5 font-bold uppercase text-[10px]">Empresa</th>
+                    <th className="text-left px-2 py-1.5 font-bold uppercase text-[10px]">Cuenta</th>
+                    <th className="text-right px-2 py-1.5 font-bold uppercase text-[10px]">Saldo</th>
+                    <th className="text-right px-2 py-1.5 font-bold uppercase text-[10px]">En RD$</th>
+                    <th className="text-left px-2 py-1.5 font-bold uppercase text-[10px] pl-4">Al día hasta</th>
+                  </tr></thead>
+                  <tbody>
+                    {empresasSel.flatMap(k => (flujos[k]?.bancos || []).map(c => ({ ...c, emp: k }))).map(c => {
+                      const info = EMPRESAS_RECEPTORAS[c.emp];
+                      const sem = semaforoBanco(c.alDiaHasta, hoyStr);
+                      const rd = c.moneda === 'USD' ? c.saldo * tasa : c.saldo;
+                      return (
+                        <tr key={`${c.emp}-${c.diarioId}`} className="border-b border-zinc-800/30">
+                          <td className="px-2 py-1.5"><span className={`px-1.5 py-0.5 rounded text-[9px] font-black text-white ${info?.color}`}>{info?.short}</span></td>
+                          <td className="px-2 py-1.5 text-zinc-200">{c.nombre}{c.numero && <span className="ml-1.5 font-mono text-[10px] text-zinc-500">{c.numero}</span>}</td>
+                          <td className={`px-2 py-1.5 text-right tabular-nums ${c.saldo < 0 ? 'text-red-400' : 'text-zinc-300'}`}>{c.moneda === 'USD' ? fmtUS(c.saldo) : formatRD(c.saldo)}</td>
+                          <td className={`px-2 py-1.5 text-right tabular-nums font-bold ${rd < 0 ? 'text-red-400' : 'text-zinc-100'}`}>{formatRD(rd)}</td>
+                          <td className="px-2 py-1.5 pl-4 whitespace-nowrap text-zinc-400" title={sem.texto}>
+                            <span className={`inline-block w-2 h-2 rounded-full mr-1.5 ${sem.color}`} />{c.alDiaHasta ? fechaCorta(c.alDiaHasta) : 'sin extracto'}
+                            {sem.nivel > 0 && c.alDiaHasta && <span className="ml-1 text-[9px] text-zinc-600">({sem.texto})</span>}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    <tr className="bg-zinc-950/60">
+                      <td colSpan={3} className="px-2 py-1.5 font-black text-white uppercase text-[10px] tracking-widest">Total disponible</td>
+                      <td className="px-2 py-1.5 text-right font-black tabular-nums text-white">{formatRD(empresasSel.reduce((t, k) => t + (flujos[k]?.bancos || []).reduce((u, c) => u + (c.moneda === 'USD' ? c.saldo * tasa : c.saldo), 0), 0))}</td>
+                      <td />
+                    </tr>
+                  </tbody>
+                </table>
               </div>
             )}
           </div>
@@ -575,6 +631,7 @@ export default function FlujoCaja({ empresa, setEmpresa }) {
       {modal && (
         <ModalMonto
           label={modal.label}
+          ayuda={modal.ayuda}
           inicial={manualDe(modal.empresa, modal.tipo, modal.semana || null)}
           tasa={tasa}
           onCerrar={() => setModal(null)}
@@ -625,6 +682,13 @@ export default function FlujoCaja({ empresa, setEmpresa }) {
                     <td className="px-2 py-1.5 text-right font-bold tabular-nums text-red-400">{formatRD(c.montoRD)}</td>
                   </tr>
                 ))}
+                {(detalle.cubiertos || []).map(c => (
+                  <tr key={'cub-' + c.id} className="border-b border-zinc-800/40 opacity-60">
+                    <td className="px-2 py-1.5 text-zinc-400">{c.concepto}<span className="block text-[9px] text-zinc-500">Ya está en CxP: {c.factura.documento || c.factura.tercero} (vence {c.factura.vence}) — no se cuenta aquí</span></td>
+                    <td className="px-2 py-1.5 text-zinc-600 whitespace-nowrap">{c.fecha}</td>
+                    <td className="px-2 py-1.5 text-right tabular-nums text-zinc-600 line-through">{formatRD(c.montoRD)}</td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>
@@ -661,6 +725,7 @@ export default function FlujoCaja({ empresa, setEmpresa }) {
                 <Campo label="Día del mes"><Input type="number" value={formComp.diaMes ?? ''} onChange={v => setFormComp({ ...formComp, diaMes: v })} placeholder="1–31" /></Campo>
               )}
             </div>
+            <Campo label="Proveedor en Odoo (opcional)"><Input value={formComp.proveedorOdoo || ''} onChange={v => setFormComp({ ...formComp, proveedorOdoo: v })} placeholder="Ej. MAPFRE SALUD — evita contarlo doble con su factura" /></Campo>
             <Campo label="Notas (opcional)"><Input value={formComp.notas || ''} onChange={v => setFormComp({ ...formComp, notas: v })} placeholder="Ej. promedio; confirmar monto" /></Campo>
             <button onClick={guardarComp} disabled={!formComp.concepto || !formComp.monto}
               className="w-full bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white rounded-card px-4 py-2 text-xs font-bold">Guardar</button>
@@ -787,7 +852,7 @@ function ModalEntradas({ empresa, semana, items, tasa, hoyStr, onGuardar, onBorr
 }
 
 // ── Modal genérico RD$ + US$ para celdas manuales ──
-function ModalMonto({ label, inicial, tasa, onCerrar, onGuardar }) {
+function ModalMonto({ label, ayuda, inicial, tasa, onCerrar, onGuardar }) {
   const [monto, setMonto] = useState(inicial?.monto || '');
   const [montoUsd, setMontoUsd] = useState(inicial?.montoUsd || '');
   const [nota, setNota] = useState(inicial?.nota || '');
@@ -807,6 +872,7 @@ function ModalMonto({ label, inicial, tasa, onCerrar, onGuardar }) {
           <div className="text-sm font-black text-white pr-4">{label}</div>
           <button onClick={onCerrar} className="text-zinc-500 hover:text-white"><X className="w-4 h-4" /></button>
         </div>
+        {ayuda && <div className="text-[11px] text-zinc-400">{ayuda}</div>}
         <div className="grid grid-cols-2 gap-3">
           <Campo label="RD$"><Input type="number" value={monto} onChange={setMonto} placeholder="0.00" /></Campo>
           <Campo label="US$ (se convierte)"><Input type="number" value={montoUsd} onChange={setMontoUsd} placeholder="0.00" /></Campo>

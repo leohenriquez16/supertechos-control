@@ -23,6 +23,7 @@ export const CHECKLIST = [
     { k: 'saldo', label: 'Saldo pagado', auto: i => i.saldo <= 0.01 && i.montoTotal > 0 },
   ]},
   { etapa: 'Naviera', items: [
+    { k: 'dr', label: 'Dock receipt (consolidador Miami)', re: /^D\/?R[_ #-]?\d{6}|dock receipt|MULTIPLE_DRS/i, auto: i => !!i.drConsolidador, fuenteAuto: 'correo de Antillean', aplica: i => !!i.drConsolidador || i.proveedorCodigo === 'RML' },
     { k: 'telex', label: 'Telex / BL liberado', re: /telex|liberaci|BL ORIGINAL/i },
     { k: 'aviso_llegada', label: 'Aviso de llegada', re: /aviso|llegada|arribo|^ARR_/i },
     { k: 'factura_naviera', label: 'Factura naviera pagada', re: /freight|naviera/i },
@@ -176,7 +177,7 @@ export function estadoChecklist(imp, envios = []) {
   const r = {};
   for (const e of CHECKLIST) for (const it of e.items) {
     let auto = false, fuente = null;
-    if (it.auto && it.auto(imp)) { auto = true; fuente = 'Odoo'; }
+    if (it.auto && it.auto(imp)) { auto = true; fuente = it.fuenteAuto || 'Odoo'; }
     if (!auto && it.re) { const a = archivos.find(x => clasifica(x, it)); if (a) { auto = true; fuente = a; } }
     if (!auto && it.envio && enviados.has(it.envio)) { auto = true; fuente = 'correo enviado'; }
     r[it.k] = { ok: man[it.k] === true || (auto && man[it.k] !== false), auto, fuente, manual: man[it.k] };
@@ -208,7 +209,7 @@ export default function ImportacionTramites({ imp, usuario, onCambio }) {
           {CHECKLIST.map(e => (
             <div key={e.etapa} className="bg-zinc-950/60 border border-zinc-800 rounded p-2">
               <div className="text-xs font-semibold text-zinc-300 mb-1">{e.etapa}</div>
-              {e.items.map(it => {
+              {e.items.filter(it => !it.aplica || it.aplica(imp)).map(it => {
                 const s = estado[it.k];
                 return (
                   <button key={it.k} onClick={() => toggle(it.k)} title={s.fuente ? `Detectado: ${s.fuente}` : 'Marcar a mano'}

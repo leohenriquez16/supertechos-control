@@ -4,6 +4,8 @@
 // Datos de Odoo (OC, pagos, factura, recepción) y tracking de la naviera los llena
 // ~/erp-agente/importaciones/sync_importaciones.py cada 15 min desde la Mac.
 // v8.101.0: «Lista para zarpar» = el suplidor ya despachó (factura comercial o aviso con salida estimada) y el buque no ha salido.
+// v8.111.0: R.M. Lucas — pasa por un consolidador en Miami (estado «En consolidador») y es a crédito
+//   (credito_dias): el saldo se alerta por vencimiento de la factura, no por la llegada.
 // Aquí solo se capturan a mano BL / contenedor / naviera / factura comercial / notas.
 // Los documentos del correo los archiva archivar_correo.py en la carpeta Dropbox de la carga.
 
@@ -18,12 +20,13 @@ import ForecastInventario from './ForecastInventario';
 const ESTADOS = {
   produccion: { label: 'En producción', cls: 'bg-zinc-700 text-zinc-200' },
   por_zarpar: { label: 'Lista para zarpar', cls: 'bg-cyan-900/60 text-cyan-200' },
+  consolidador: { label: 'En consolidador (Miami)', cls: 'bg-teal-900/60 text-teal-200' },
   transito: { label: 'En tránsito', cls: 'bg-blue-900/60 text-blue-200' },
   puerto: { label: 'En puerto', cls: 'bg-amber-900/60 text-amber-200' },
   despachado: { label: 'Despachado', cls: 'bg-purple-900/60 text-purple-200' },
   almacen: { label: 'En almacén', cls: 'bg-green-900/60 text-green-200' },
 };
-const ORDEN_ESTADO = ['produccion', 'por_zarpar', 'transito', 'puerto', 'despachado', 'almacen'];
+const ORDEN_ESTADO = ['produccion', 'por_zarpar', 'consolidador', 'transito', 'puerto', 'despachado', 'almacen'];
 
 const usd = (n) => (n || n === 0) ? `US$${Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '—';
 const fecha = (f) => {
@@ -37,23 +40,30 @@ const diasHasta = (f) => {
   return Math.round((new Date(String(f).slice(0, 10) + 'T00:00:00') - hoy) / 86400000);
 };
 
+// Abierta = no ha llegado al almacén, o es a crédito y todavía debe (el saldo corre después de recibirla)
+const abierta = (i) => i.estado !== 'almacen' || (!!i.creditoDias && i.saldo > 0.01);
+
 // Alertas por carga
 function alertas(i) {
   const a = [];
   const dEta = diasHasta(i.eta);
-  if (i.saldo > 0.01 && i.estado !== 'produccion' && dEta !== null && dEta <= 15) a.push({ nivel: 'rojo', txt: `Saldo ${usd(i.saldo)} sin pagar y llega en ${dEta} días` });
+  if (i.creditoDias) {
+    // a crédito: el saldo se paga al vencer la factura, no al llegar
+    const dVence = diasHasta(i.vence);
+    if (i.saldo > 0.01 && dVence !== null && dVence <= 15) a.push({ nivel: 'rojo', txt: dVence < 0 ? `Saldo ${usd(i.saldo)} vencido hace ${-dVence} días` : `Saldo ${usd(i.saldo)} vence en ${dVence} días` });
+  } else if (i.saldo > 0.01 && i.estado !== 'produccion' && dEta !== null && dEta <= 15) a.push({ nivel: 'rojo', txt: `Saldo ${usd(i.saldo)} sin pagar y llega en ${dEta} días` });
   if (i.etaOriginal && i.eta && i.eta !== i.etaOriginal) {
     const dif = Math.round((new Date(i.eta) - new Date(i.etaOriginal)) / 86400000);
     if (dif) a.push({ nivel: 'ambar', txt: `ETA ${dif > 0 ? 'se atrasó' : 'se adelantó'} ${Math.abs(dif)} días (era ${fecha(i.etaOriginal)})` });
   }
   if (i.estado === 'puerto' && i.recepcionEstado !== 'done') a.push({ nivel: 'ambar', txt: 'En puerto: falta despacho y recepción en Odoo' });
   if (dEta !== null && dEta < 0 && i.estado !== 'almacen') a.push({ nivel: 'rojo', txt: `ETA vencida hace ${-dEta} días sin recepción` });
-  if (!['produccion', 'por_zarpar'].includes(i.estado) && !i.facturaOdoo) a.push({ nivel: 'ambar', txt: 'Embarcada sin factura en Odoo' });
+  if (!['produccion', 'por_zarpar', 'consolidador'].includes(i.estado) && !i.facturaOdoo) a.push({ nivel: 'ambar', txt: 'Embarcada sin factura en Odoo' });
   return a;
 }
 
 function Pill({ estado }) {
-  const e = ESTADOS[estado] || ESTADOS.produccion;
+  const e = ESTADOS[estado] || (estado ? { label: estado, cls: 'bg-zinc-700 text-zinc-200' } : ESTADOS.produccion);
   return <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold whitespace-nowrap ${e.cls}`}>{e.label}</span>;
 }
 
@@ -95,6 +105,7 @@ function Ficha({ imp, usuario, onCerrar, onGuardado, onCambio }) {
             <div className="flex justify-between"><span className="text-zinc-400">Pagado total</span><span className="tabular-nums">{usd(imp.pagado)}</span></div>
             <div className={`flex justify-between font-semibold ${imp.saldo > 0.01 ? 'text-amber-300' : 'text-green-400'}`}><span>Saldo</span><span className="tabular-nums">{usd(imp.saldo)}</span></div>
             <div className="flex justify-between"><span className="text-zinc-400">Vence</span><span>{fecha(imp.vence)}</span></div>
+            <div className="flex justify-between"><span className="text-zinc-400">Condición</span><span>{imp.creditoDias ? `Crédito ${imp.creditoDias} días${imp.vence ? '' : ' (vence al facturar)'}` : 'Saldar antes de la llegada'}</span></div>
             <div className="flex justify-between"><span className="text-zinc-400">Factura Odoo</span><span>{imp.facturaOdoo || '—'}</span></div>
             <div className="flex justify-between"><span className="text-zinc-400">Recepción</span><span>{imp.recepcionOdoo || '—'} {imp.recepcionEstado === 'done' ? '✓' : ''}</span></div>
           </div>
@@ -182,13 +193,13 @@ export default function VistaImportaciones({ usuario, onVolver }) {
   const filas = useMemo(() => {
     const t = q.trim().toLowerCase();
     return items
-      .filter(i => verRecibidas || i.estado !== 'almacen')
+      .filter(i => verRecibidas || abierta(i))
       .filter(i => !t || [i.oc, i.proveedor, i.proforma, i.bl, i.contenedor, ...i.productos.map(p => p.producto)].join(' ').toLowerCase().includes(t))
       .map(i => ({ ...i, _alertas: alertas(i) }));
   }, [items, verRecibidas, q]);
 
   const kpi = useMemo(() => {
-    const abiertas = items.filter(i => i.estado !== 'almacen');
+    const abiertas = items.filter(abierta);
     return {
       abiertas: abiertas.length,
       transito: abiertas.filter(i => i.estado === 'transito' || i.estado === 'puerto').length,
@@ -201,7 +212,7 @@ export default function VistaImportaciones({ usuario, onVolver }) {
     { key: 'oc', label: 'OC', render: r => <span className="font-semibold text-white">{r.oc}</span> },
     { key: 'proveedor', label: 'Proveedor' },
     { key: 'estado', label: 'Estado', render: r => <Pill estado={r.estado} />, sortValue: r => ORDEN_ESTADO.indexOf(r.estado) },
-    { key: 'productos', label: 'Productos', ordenable: false, render: r => <span className="text-zinc-300">{r.productos.map(p => `${p.cantidad} ${p.producto.replace(/^INSUTECH\s+/i, '').split(' - ')[0].trim()}`).join(' · ')}</span> },
+    { key: 'productos', label: 'Productos', ordenable: false, render: r => <span className="text-zinc-300">{r.productos.map(p => `${p.cantidad} ${p.producto.replace(/^(INSUTECH|LUCAS)\s+/i, '').split(' - ')[0].trim()}`).join(' · ')}</span> },
     { key: 'contenedor', label: 'Contenedor / BL', render: r => <span className="text-zinc-300">{r.contenedor || '—'}<br /><span className="text-zinc-500">{r.bl || ''}</span></span> },
     { key: 'etd', label: 'Salida', render: r => fecha(r.etd) },
     { key: 'eta', label: 'Llegada', render: r => { const d = diasHasta(r.eta); return <span className="whitespace-nowrap"><b className="text-white">{fecha(r.eta)}</b>{d !== null && r.estado !== 'almacen' && <span className="text-zinc-500"> ({d >= 0 ? `${d}d` : `hace ${-d}d`})</span>}</span>; } },

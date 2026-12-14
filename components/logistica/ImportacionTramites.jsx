@@ -15,12 +15,12 @@ import { toast } from '../../lib/toast';
 export const CHECKLIST = [
   { etapa: 'Proveedor', items: [
     { k: 'proforma', label: 'Proforma', re: /^P-?I\b|proforma/i },
-    { k: 'anticipo', label: 'Comprobante anticipo 30%', re: /receipt|comprobante|swift/i, auto: i => i.anticipo > 0 },
+    { k: 'anticipo', label: 'Comprobante de anticipo', re: /receipt|comprobante|swift/i, auto: i => i.anticipo > 0 },
     { k: 'factura_comercial', label: 'Factura comercial', re: /commercial invoice|^CI\b|^CI -/i },
     { k: 'packing', label: 'Packing list', re: /packing|^PL\b/i },
     { k: 'bl', label: 'BL', re: /\bBL\b|bill of lading|^INSUTECH\d+|MEDU[A-Z]{2,3}\d+|^CFA\d+/i },
     { k: 'fssd', label: 'FSSD', re: /FSSD/i },
-    { k: 'saldo', label: 'Saldo 70% pagado', auto: i => i.saldo <= 0.01 && i.montoTotal > 0 },
+    { k: 'saldo', label: 'Saldo pagado', auto: i => i.saldo <= 0.01 && i.montoTotal > 0 },
   ]},
   { etapa: 'Naviera', items: [
     { k: 'telex', label: 'Telex / BL liberado', re: /telex|liberaci|BL ORIGINAL/i },

@@ -7,9 +7,10 @@
 // - Histórico de cubicaciones. Aditivo.
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { X, Loader2, Plus, Trash2, Save, Calculator, FileText, Printer, ChevronDown, ChevronRight, Download } from 'lucide-react';
+import { X, Loader2, Plus, Trash2, Save, Calculator, FileText, Printer, ChevronDown, ChevronRight, Download, FileSpreadsheet } from 'lucide-react';
 import { membreteHTML, MEMBRETE_CSS } from '../../lib/membrete';
 import { descargarPdfDesdeHtml } from '../../lib/htmlAPdf';
+import { armarModeloCubicacion, htmlCubicacionFormato, descargarExcelCubicacion } from './cubicacionFormato';
 import * as db from '../../lib/db';
 import { formatRD, formatNum } from '../../lib/helpers/formato';
 import { calcAvanceArea } from '../../lib/helpers/calculos';
@@ -241,48 +242,30 @@ export default function CubicacionesProyecto({ proyecto, usuario, esAdmin, data,
   const borrar = async (id) => { if (!confirm('¿Eliminar esta cubicación?')) return; try { await db.eliminarCubicacion(id); await recargar(); } catch (e) { alert('Error: ' + (e.message || e)); } };
 
   // v8.114.0: PDF de una cubicación guardada (hoja timbrada)
-  const htmlCubicacion = (c, conPrint) => {
-    const esc = (x) => String(x ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
-    const filasC = (c.areasCubicadas || []).filter(a => (Number(a.m2EstePeriodo) || 0) > 0 && (Number(a.precioM2) || 0) > 0);
-    const tc = (Number(c.subtotalGeneral) || 0) + (Number(c.itbisMonto) || 0);
-    return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Cubicación ${c.numero} ${esc(proyecto.referenciaOdoo || '')} ${esc(proyecto.cliente || '')}</title><style>
-      @page { size: letter; margin: 14mm; } body { font-family: Arial, sans-serif; color: #111; font-size: 12px; } ${conPrint ? '' : 'body { margin: 0; padding: 40px 44px; background: #fff; }'} ${MEMBRETE_CSS}
-      h2 { color: #D71920; margin: 0 0 4px; } table { border-collapse: collapse; width: 100%; margin-top: 10px; }
-      th, td { border: 1px solid #ccc; padding: 5px 6px; } th { background: #f3f3f3; text-align: left; } td.n { text-align: right; font-variant-numeric: tabular-nums; }
-      .tot td { font-weight: bold; } .firmas { display: flex; gap: 40px; margin-top: 60px; } .firmas div { flex: 1; border-top: 1px solid #333; padding-top: 6px; text-align: center; }
-    </style></head><body>${membreteHTML(proyecto.company || proyecto.empresaEjecutora)}
-      <h2>Cubicación No. ${c.numero}</h2>
-      <div><b>Cliente:</b> ${esc(proyecto.cliente || '')} · <b>Cotización:</b> ${esc(proyecto.referenciaOdoo || '')}</div>
-      <div><b>Proyecto:</b> ${esc(proyecto.nombre || '')}</div><div><b>Fecha:</b> ${esc(c.fechaCubicacion)}</div>
-      <table><tr><th>Partida</th><th style="text-align:right">m² contrato</th><th style="text-align:right">Acum. anterior</th><th style="text-align:right">Este período</th><th style="text-align:right">Acumulado</th><th style="text-align:right">RD$/m²</th><th style="text-align:right">Monto</th></tr>
-      ${filasC.map(a => `<tr><td>${esc(nombreFila(a))}</td><td class="n">${formatNum(a.m2TotalArea)}</td><td class="n">${formatNum(a.m2AcumuladoAnterior)}</td><td class="n">${formatNum(a.m2EstePeriodo)}</td><td class="n">${formatNum(a.m2Acumulado)}</td><td class="n">${formatRD(a.precioM2)}</td><td class="n">${formatRD(a.subtotal)}</td></tr>`).join('')}
-      <tr class="tot"><td colspan="6" style="text-align:right">Subtotal</td><td class="n">${formatRD(c.subtotalGeneral)}</td></tr>
-      <tr><td colspan="6" style="text-align:right">ITBIS (${c.itbisPct || 18}%)</td><td class="n">${formatRD(c.itbisMonto)}</td></tr>
-      <tr class="tot"><td colspan="6" style="text-align:right">Total con ITBIS</td><td class="n">${formatRD(tc)}</td></tr>
-      ${Number(c.retencionMonto) ? `<tr><td colspan="6" style="text-align:right">Retención (${c.retencionPct || 0}%)</td><td class="n">– ${formatRD(c.retencionMonto)}</td></tr>` : ''}
-      ${Number(c.amortizacionMonto) ? `<tr><td colspan="6" style="text-align:right">Amortización del anticipo</td><td class="n">– ${formatRD(c.amortizacionMonto)}</td></tr>` : ''}
-      <tr class="tot"><td colspan="6" style="text-align:right">Neto a pagar</td><td class="n">${formatRD(c.total)}</td></tr></table>
-      ${(() => { const fac = (odoo?.facturas || []).find(f => String(f.id) === String(c.facturaOdooId)); const pf = fac ? pagosDeFactura(fac.id) : [];
-        const ps = [...(c.pagosOdoo || []), ...pf.filter(p => !(c.pagosOdoo || []).some(d => d.id === p.id))];
-        const facTxt = fac ? `<b>Factura:</b> ${esc(fac.numero)}${fac.ncf ? ' · NCF ' + esc(fac.ncf) : ''} · ${esc(fac.fecha)}<br>` : '';
-        return (fac || ps.length) ? `<div style="margin-top:10px">${facTxt}${ps.length ? '<b>Pagos recibidos:</b> ' + ps.map(p => formatRD(p.monto) + ' el ' + esc(p.fecha)).join(', ') : ''}</div>` : ''; })()}
-      <div class="firmas"><div>Por ${proyecto.empresaEjecutora === 'prouco' ? 'Prouco Group Dominicana, SRL' : 'LH Super Techos, SRL'}</div><div>Aprobado por el cliente<br>Nombre, firma y fecha</div></div>
-      ${conPrint ? '<script>window.onload = function(){ setTimeout(function(){ window.print(); }, 300); }<\\/script>' : ''}</body></html>`;
-  };
+  // v8.117.0: formato tipo contratista (Malespin): PDF horizontal + Excel, mismo modelo
+  const modeloDe = (c) => armarModeloCubicacion({
+    c, previas: cubs.filter(x => Number(x.numero) < Number(c.numero)), proyecto,
+    sistemas: data?.sistemas || {}, reportes: data?.reportes || [], ocs, calcAvanceArea,
+  });
+  const htmlFormato = (c, conPrint) => htmlCubicacionFormato(modeloDe(c), { membrete: membreteHTML(proyecto.company || proyecto.empresaEjecutora), membreteCss: MEMBRETE_CSS, conPrint });
+  const nombreArchivo = (c, ext) => `Cubicacion ${String(c.numero).padStart(3, '0')} ${proyecto.referenciaOdoo || ''} ${proyecto.cliente || ''}`.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim() + ext;
   const imprimirCubicacion = (c) => {
     const w = window.open('', '_blank');
     if (!w) { alert('El navegador bloqueó la ventana. Permite ventanas emergentes para imprimir.'); return; }
-    w.document.write(htmlCubicacion(c, true));
+    w.document.write(htmlFormato(c, true));
     w.document.close();
   };
-  // v8.116.0: descargar el PDF directo, sin pasar por imprimir
   const [descargando, setDescargando] = useState(null);
   const descargarCubicacion = async (c) => {
-    setDescargando(c.id);
-    try {
-      const nombre = `Cubicacion ${c.numero} ${proyecto.referenciaOdoo || ''} ${proyecto.cliente || ''}`.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim() + '.pdf';
-      await descargarPdfDesdeHtml(htmlCubicacion(c, false), nombre);
-    } catch (e) { alert('No se pudo generar el PDF: ' + (e?.message || e)); }
+    setDescargando(c.id + 'pdf');
+    try { await descargarPdfDesdeHtml(htmlFormato(c, false), nombreArchivo(c, '.pdf'), { horizontal: true }); }
+    catch (e) { alert('No se pudo generar el PDF: ' + (e?.message || e)); }
+    setDescargando(null);
+  };
+  const excelCubicacion = async (c) => {
+    setDescargando(c.id + 'xls');
+    try { await descargarExcelCubicacion(modeloDe(c), nombreArchivo(c, '.xlsx')); }
+    catch (e) { alert('No se pudo generar el Excel: ' + (e?.message || e)); }
     setDescargando(null);
   };
 
@@ -437,7 +420,8 @@ export default function CubicacionesProyecto({ proyecto, usuario, esAdmin, data,
                             <button onClick={() => setAbiertaId(ab ? null : c.id)} className="font-bold flex items-center gap-1 text-left">{ab ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}#{c.numero} · {c.fechaCubicacion}{c.facturaOdooNumero ? <span className="text-[10px] text-zinc-500 ml-2">Fact. {c.facturaOdooNumero}</span> : ''}</button>
                             <div className="flex items-center gap-2"><span className="font-black text-green-300">{formatRD(c.total)}</span>
                               {esAdmin && <button onClick={() => editarCubicacion(c)} title="Modificar" className="text-zinc-500 hover:text-white text-[10px] font-bold uppercase">Modificar</button>}
-                              <button onClick={() => descargarCubicacion(c)} disabled={descargando === c.id} title="Descargar PDF" className="text-zinc-400 hover:text-white text-[10px] font-bold uppercase flex items-center gap-1">{descargando === c.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />} PDF</button>
+                              <button onClick={() => descargarCubicacion(c)} disabled={!!descargando} title="Descargar PDF" className="text-zinc-400 hover:text-white text-[10px] font-bold uppercase flex items-center gap-1">{descargando === c.id + 'pdf' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />} PDF</button>
+                              <button onClick={() => excelCubicacion(c)} disabled={!!descargando} title="Descargar Excel" className="text-zinc-400 hover:text-white text-[10px] font-bold uppercase flex items-center gap-1">{descargando === c.id + 'xls' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileSpreadsheet className="w-3.5 h-3.5" />} Excel</button>
                               <button onClick={() => imprimirCubicacion(c)} title="Imprimir" className="text-zinc-500 hover:text-white"><Printer className="w-3.5 h-3.5" /></button>
                               {esAdmin && <button onClick={() => borrar(c.id)} className="text-zinc-500 hover:text-red-400"><Trash2 className="w-3.5 h-3.5" /></button>}</div>
                           </div>

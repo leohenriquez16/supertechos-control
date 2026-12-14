@@ -267,7 +267,18 @@ export default function CubicacionesProyecto({ proyecto, usuario, esAdmin, data,
     w.document.close();
   };
 
-  const activo = cfg.facturacionPorCubicaciones;
+  // v8.115.1: si ya hay cubicaciones se muestran aunque la casilla esté apagada (Agroindustrial
+  // se marcó sin «Guardar configuración» y al reabrir desapareció todo)
+  const activo = cfg.facturacionPorCubicaciones || cubs.length > 0;
+  const toggleActivo = async (v) => {
+    const nuevo = { ...cfg, facturacionPorCubicaciones: v };
+    setCfg(nuevo);
+    try { await db.setConfigCubicaciones(proyecto.id, nuevo); await onRecargar?.(); } // se guarda solo
+    catch (e) { alert('Error: ' + (e.message || e)); }
+  };
+  // v8.115.1: m² que se cobran (sin lavado/juntas con precio 0); OC aparte
+  const filasCobro = useMemo(() => filasBase().filter(f => Number(f.precioM2) > 0), [areas, cubs, ocs, data?.reportes, precioBase]); // eslint-disable-line
+  const m2Cobrables = filasCobro.reduce((a, f) => a + (Number(f.m2TotalArea) || 0), 0);
   const anticipo = Number(cfg.anticipoMonto) || 0;
 
   return (
@@ -277,7 +288,7 @@ export default function CubicacionesProyecto({ proyecto, usuario, esAdmin, data,
           <div className="sticky top-0 bg-zinc-950 border-b-2 border-red-600 px-4 py-3 flex items-center justify-between z-10">
             <div className="min-w-0">
               <div className="font-black text-sm flex items-center gap-2"><Calculator className="w-4 h-4 text-red-500" /> Cubicaciones mensuales</div>
-              <div className="text-[11px] text-zinc-500 truncate">{proyecto.cliente} · {formatNum(totalM2)} m² · contrato {formatRD(valorContrato)}</div>
+              <div className="text-[11px] text-zinc-500 truncate">{proyecto.cliente} · {formatNum(m2Cobrables)} m² a cobrar · contrato {formatRD(valorContrato)}</div>
             </div>
             <button onClick={onCerrar} className="text-zinc-500 hover:text-white"><X className="w-4 h-4" /></button>
           </div>
@@ -286,7 +297,7 @@ export default function CubicacionesProyecto({ proyecto, usuario, esAdmin, data,
             {/* Configuración */}
             <div className="bg-zinc-900 border border-zinc-800 rounded-card p-3 space-y-2">
               <label className="flex items-center gap-2 cursor-pointer">
-                <input type="checkbox" disabled={!esAdmin} checked={activo} onChange={e => setCfg(c => ({ ...c, facturacionPorCubicaciones: e.target.checked }))} className="w-4 h-4 accent-red-600" />
+                <input type="checkbox" disabled={!esAdmin} checked={!!cfg.facturacionPorCubicaciones} onChange={e => toggleActivo(e.target.checked)} className="w-4 h-4 accent-red-600" />
                 <span className="text-sm font-bold">Facturación por cubicaciones mensuales</span>
               </label>
               {activo && (
@@ -313,12 +324,12 @@ export default function CubicacionesProyecto({ proyecto, usuario, esAdmin, data,
                 </div>
                 {/* Control de cortes: lo ya cubicado no se vuelve a cobrar */}
                 {(() => {
-                  const ejec = areas.reduce((a, ar) => a + m2EjecutadoObra(ar), 0);
-                  const cubic = Object.values(m2AcumPorArea).reduce((a, v) => a + (Number(v) || 0), 0);
-                  const pend = Math.max(0, Math.round((ejec - cubic) * 100) / 100);
+                  const ejec = filasCobro.reduce((a, f) => a + (Number(f.m2EjecutadoObra) || 0), 0);
+                  const cubic = filasCobro.reduce((a, f) => a + (Number(f.m2AcumuladoAnterior) || 0), 0);
+                  const pend = filasCobro.reduce((a, f) => a + Math.max(0, (Number(f.m2EjecutadoObra) || 0) - (Number(f.m2AcumuladoAnterior) || 0)), 0);
                   return (
                     <div className="bg-zinc-900 border border-zinc-800 rounded-card p-2.5 text-[11px] flex items-center justify-between gap-2 flex-wrap">
-                      <span className="text-zinc-400">Ejecutado en obra <b className="text-green-400">{formatNum(ejec)} m²</b> · Ya cubicado (cortes) <b className="text-zinc-200">{formatNum(cubic)} m²</b></span>
+                      <span className="text-zinc-400">Terminado (sistema completo, lo que se cobra) <b className="text-green-400">{formatNum(ejec)} m²</b> · Ya cubicado (cortes) <b className="text-zinc-200">{formatNum(cubic)} m²</b></span>
                       <span className="text-amber-300 font-bold">Pendiente por cubicar: {formatNum(pend)} m²</span>
                     </div>
                   );
@@ -384,7 +395,7 @@ export default function CubicacionesProyecto({ proyecto, usuario, esAdmin, data,
                         const facs = (odoo.facturas || []).filter(f => (p.facturaIds || []).includes(f.id)).map(f => f.numero);
                         return (
                           <div key={p.id} className="flex items-center justify-between gap-2 py-0.5 border-t border-zinc-800/60 first:border-0">
-                            <span className="text-zinc-300"><b className="tabular-nums">{p.fecha}</b> · {p.numero}{facs.length ? <span className="text-zinc-500"> → {facs.join(', ')}</span> : <span className="text-blue-300"> · anticipo</span>}{p.ref ? <span className="text-zinc-600"> · {p.ref}</span> : ''}</span>
+                            <span className="text-zinc-300"><b className="tabular-nums">{p.fecha}</b> · {p.numero}{facs.length ? <span className="text-zinc-500"> → {facs.join(', ')}</span> : <span className="text-blue-300"> · anticipo sin factura</span>}{p.ref ? <span className="text-zinc-600"> · {p.ref}</span> : ''}</span>
                             <span className="font-bold text-green-300 tabular-nums whitespace-nowrap">{p.moneda && p.moneda !== 'DOP' ? p.moneda + ' ' : ''}{formatRD(p.monto)}</span>
                           </div>
                         );

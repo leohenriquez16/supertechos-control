@@ -7,8 +7,9 @@
 // - Histórico de cubicaciones. Aditivo.
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { X, Loader2, Plus, Trash2, Save, Calculator, FileText, Printer, ChevronDown, ChevronRight } from 'lucide-react';
+import { X, Loader2, Plus, Trash2, Save, Calculator, FileText, Printer, ChevronDown, ChevronRight, Download } from 'lucide-react';
 import { membreteHTML, MEMBRETE_CSS } from '../../lib/membrete';
+import { descargarPdfDesdeHtml } from '../../lib/htmlAPdf';
 import * as db from '../../lib/db';
 import { formatRD, formatNum } from '../../lib/helpers/formato';
 import { calcAvanceArea } from '../../lib/helpers/calculos';
@@ -240,14 +241,12 @@ export default function CubicacionesProyecto({ proyecto, usuario, esAdmin, data,
   const borrar = async (id) => { if (!confirm('¿Eliminar esta cubicación?')) return; try { await db.eliminarCubicacion(id); await recargar(); } catch (e) { alert('Error: ' + (e.message || e)); } };
 
   // v8.114.0: PDF de una cubicación guardada (hoja timbrada)
-  const imprimirCubicacion = (c) => {
-    const w = window.open('', '_blank');
-    if (!w) { alert('El navegador bloqueó la ventana. Permite ventanas emergentes para imprimir.'); return; }
+  const htmlCubicacion = (c, conPrint) => {
     const esc = (x) => String(x ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
     const filasC = (c.areasCubicadas || []).filter(a => (Number(a.m2EstePeriodo) || 0) > 0 && (Number(a.precioM2) || 0) > 0);
     const tc = (Number(c.subtotalGeneral) || 0) + (Number(c.itbisMonto) || 0);
-    w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Cubicación ${c.numero} ${esc(proyecto.referenciaOdoo || '')} ${esc(proyecto.cliente || '')}</title><style>
-      @page { size: letter; margin: 14mm; } body { font-family: Arial, sans-serif; color: #111; font-size: 12px; } ${MEMBRETE_CSS}
+    return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Cubicación ${c.numero} ${esc(proyecto.referenciaOdoo || '')} ${esc(proyecto.cliente || '')}</title><style>
+      @page { size: letter; margin: 14mm; } body { font-family: Arial, sans-serif; color: #111; font-size: 12px; } ${conPrint ? '' : 'body { margin: 0; padding: 40px 44px; background: #fff; }'} ${MEMBRETE_CSS}
       h2 { color: #D71920; margin: 0 0 4px; } table { border-collapse: collapse; width: 100%; margin-top: 10px; }
       th, td { border: 1px solid #ccc; padding: 5px 6px; } th { background: #f3f3f3; text-align: left; } td.n { text-align: right; font-variant-numeric: tabular-nums; }
       .tot td { font-weight: bold; } .firmas { display: flex; gap: 40px; margin-top: 60px; } .firmas div { flex: 1; border-top: 1px solid #333; padding-top: 6px; text-align: center; }
@@ -268,8 +267,23 @@ export default function CubicacionesProyecto({ proyecto, usuario, esAdmin, data,
         const facTxt = fac ? `<b>Factura:</b> ${esc(fac.numero)}${fac.ncf ? ' · NCF ' + esc(fac.ncf) : ''} · ${esc(fac.fecha)}<br>` : '';
         return (fac || ps.length) ? `<div style="margin-top:10px">${facTxt}${ps.length ? '<b>Pagos recibidos:</b> ' + ps.map(p => formatRD(p.monto) + ' el ' + esc(p.fecha)).join(', ') : ''}</div>` : ''; })()}
       <div class="firmas"><div>Por ${proyecto.empresaEjecutora === 'prouco' ? 'Prouco Group Dominicana, SRL' : 'LH Super Techos, SRL'}</div><div>Aprobado por el cliente<br>Nombre, firma y fecha</div></div>
-      <script>window.onload = function(){ setTimeout(function(){ window.print(); }, 300); }<\/script></body></html>`);
+      ${conPrint ? '<script>window.onload = function(){ setTimeout(function(){ window.print(); }, 300); }<\\/script>' : ''}</body></html>`;
+  };
+  const imprimirCubicacion = (c) => {
+    const w = window.open('', '_blank');
+    if (!w) { alert('El navegador bloqueó la ventana. Permite ventanas emergentes para imprimir.'); return; }
+    w.document.write(htmlCubicacion(c, true));
     w.document.close();
+  };
+  // v8.116.0: descargar el PDF directo, sin pasar por imprimir
+  const [descargando, setDescargando] = useState(null);
+  const descargarCubicacion = async (c) => {
+    setDescargando(c.id);
+    try {
+      const nombre = `Cubicacion ${c.numero} ${proyecto.referenciaOdoo || ''} ${proyecto.cliente || ''}`.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim() + '.pdf';
+      await descargarPdfDesdeHtml(htmlCubicacion(c, false), nombre);
+    } catch (e) { alert('No se pudo generar el PDF: ' + (e?.message || e)); }
+    setDescargando(null);
   };
 
   // v8.115.1: si ya hay cubicaciones se muestran aunque la casilla esté apagada (Agroindustrial
@@ -423,7 +437,8 @@ export default function CubicacionesProyecto({ proyecto, usuario, esAdmin, data,
                             <button onClick={() => setAbiertaId(ab ? null : c.id)} className="font-bold flex items-center gap-1 text-left">{ab ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}#{c.numero} · {c.fechaCubicacion}{c.facturaOdooNumero ? <span className="text-[10px] text-zinc-500 ml-2">Fact. {c.facturaOdooNumero}</span> : ''}</button>
                             <div className="flex items-center gap-2"><span className="font-black text-green-300">{formatRD(c.total)}</span>
                               {esAdmin && <button onClick={() => editarCubicacion(c)} title="Modificar" className="text-zinc-500 hover:text-white text-[10px] font-bold uppercase">Modificar</button>}
-                              <button onClick={() => imprimirCubicacion(c)} title="Imprimir PDF" className="text-zinc-500 hover:text-white"><Printer className="w-3.5 h-3.5" /></button>
+                              <button onClick={() => descargarCubicacion(c)} disabled={descargando === c.id} title="Descargar PDF" className="text-zinc-400 hover:text-white text-[10px] font-bold uppercase flex items-center gap-1">{descargando === c.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />} PDF</button>
+                              <button onClick={() => imprimirCubicacion(c)} title="Imprimir" className="text-zinc-500 hover:text-white"><Printer className="w-3.5 h-3.5" /></button>
                               {esAdmin && <button onClick={() => borrar(c.id)} className="text-zinc-500 hover:text-red-400"><Trash2 className="w-3.5 h-3.5" /></button>}</div>
                           </div>
                           <div className="text-[10px] text-zinc-500 mt-0.5">Subtotal {formatRD(c.subtotalGeneral)} · ITBIS {formatRD(c.itbisMonto)} · retención {formatRD(c.retencionMonto)} · amortización {formatRD(c.amortizacionMonto)} · {(c.areasCubicadas || []).reduce((a, x) => a + (Number(x.m2EstePeriodo) || 0), 0).toFixed(2)} m²</div>

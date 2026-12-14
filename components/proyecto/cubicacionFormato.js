@@ -122,11 +122,11 @@ export function htmlCubicacionFormato(m, { membrete = '', membreteCss = '', conP
     <td></td><td class="n">${m.acumulada[k] ? (k === 'ret' || k === 'amort' ? '– ' : '') + num(m.acumulada[k]) : '–'}</td></tr>`;
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Cubicación ${m.numero} ${esc(m.cotizacion)} ${esc(m.cliente)}</title><style>
     @page { size: letter landscape; margin: 10mm; }
-    body { font-family: Arial, sans-serif; color: #111; font-size: 9px; ${conPrint ? '' : 'margin: 0; padding: 28px 30px; background: #fff;'} }
+    body { font-family: Arial, sans-serif; color: #111; font-size: 9px; line-height: 1.35; ${conPrint ? '' : 'margin: 0; padding: 28px 30px; background: #fff;'} }
     ${membreteCss}
-    .enc { border-collapse: collapse; margin-bottom: 8px; } .enc td { border: 1px solid #999; padding: 3px 6px; font-size: 10px; } .enc td.k { background: #F7D9C4; font-weight: bold; }
+    .enc { border-collapse: collapse; margin-bottom: 8px; } .enc td { border: 1px solid #999; padding: 4px 6px; font-size: 10px; line-height: 1.4; vertical-align: middle; } .enc td.k { background: #F7D9C4; font-weight: bold; }
     table.cub { border-collapse: collapse; width: 100%; }
-    .cub th, .cub td { border: 1px solid #bbb; padding: 2px 4px; white-space: nowrap; }
+    .cub th, .cub td { border: 1px solid #bbb; padding: 3px 4px 4px; white-space: nowrap; line-height: 1.35; vertical-align: middle; }
     .cub th { background: #F7D9C4; font-size: 8.5px; text-align: center; }
     .cub th.blk { background: #E9B99A; }
     .cub td.n { text-align: right; font-variant-numeric: tabular-nums; } .cub td.c { text-align: center; }

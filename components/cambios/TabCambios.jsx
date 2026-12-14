@@ -15,6 +15,7 @@ import { membreteHTML, MEMBRETE_CSS } from '../../lib/membrete';
 import * as db from '../../lib/db';
 import { formatRD, formatFechaCorta } from '../../lib/helpers/formato';
 import { puedeGestionarOC } from '../../lib/helpers/excesoM2';
+import { aplicarOcAlPresupuestoVigente } from '../../lib/helpers/presupuestoObra';
 
 const ESTADOS_OC = {
   borrador:         { label: 'Borrador', color: 'bg-zinc-700/40 text-zinc-300' },
@@ -270,9 +271,16 @@ export default function TabCambios({ usuario, proyecto, data, esAdmin, onRecarga
       }
       await db.actualizarProyecto({
         ...proyecto, areas: nuevasAreas,
-        valorCotizacion: (Number(proyecto.valorCotizacion) || 0) + oc.montoTotal,
+        // v8.118.0: valorCotizacion es CON ITBIS (Odoo) y la OC está sin ITBIS
+        valorCotizacion: Math.round(((Number(proyecto.valorCotizacion) || 0) + oc.montoTotal * 1.18) * 100) / 100,
       });
       await db.actualizarOrdenCambio(oc.id, { estado: 'aplicada', aplicadaPorId: usuario.id, lineas: lineasFinal });
+      // v8.118.0: la OC entra al presupuesto de obra (m², venta, materiales y MDO por m²)
+      let msgPpto = '';
+      try {
+        const r = await aplicarOcAlPresupuestoVigente(db, { oc: { ...oc, lineas: lineasFinal }, proyecto: { ...proyecto, areas: nuevasAreas }, sistemas: data.sistemas, config: data.config, usuarioId: usuario.id });
+        if (r) msgPpto = r.nueva ? ` El presupuesto aprobado quedó igual; se creó la v${r.version} (borrador) con la OC para que la apruebes.` : ' El presupuesto de obra se actualizó con la OC.';
+      } catch (e) { console.warn('OC → presupuesto:', e?.message); msgPpto = ' ⚠ No se pudo actualizar el presupuesto de obra: hazlo desde Rentabilidad.'; }
       // Tarea para ajustar la cotización en Odoo (Lily / facturación)
       const lily = (data.personal || []).find(p => (p.roles || []).includes('facturas'));
       try {
@@ -285,7 +293,7 @@ export default function TabCambios({ usuario, proyecto, data, esAdmin, onRecarga
       } catch (e) { console.warn('Tarea Odoo no creada:', e?.message); }
       await recargar();
       onRecargar?.();
-      alert(`OC-${oc.numero} aplicada ✓ — áreas y valor actualizados. Se creó la tarea para ajustar la cotización en Odoo.`);
+      alert(`OC-${oc.numero} aplicada ✓ — áreas y valor actualizados. Se creó la tarea para ajustar la cotización en Odoo.${msgPpto}`);
     } catch (e) { alert('Error aplicando: ' + (e?.message || e)); }
     setProcesando(null);
   };

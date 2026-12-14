@@ -173,7 +173,7 @@ function cargarExcelJS() {
   });
 }
 
-export async function descargarExcelCubicacion(m, nombreArchivo) {
+export async function descargarExcelCubicacion(m, nombreArchivo, { logoUrl = null, empresa = '' } = {}) {
   const ExcelJS = await cargarExcelJS();
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet(`Cub ${String(m.numero).padStart(3, '0')}`, { pageSetup: { orientation: 'landscape', paperSize: 1, fitToPage: true, fitToWidth: 1, fitToHeight: 0 } });
@@ -186,18 +186,32 @@ export async function descargarExcelCubicacion(m, nombreArchivo) {
   const borde = { top: { style: 'thin', color: { argb: 'FFBBBBBB' } }, left: { style: 'thin', color: { argb: 'FFBBBBBB' } }, bottom: { style: 'thin', color: { argb: 'FFBBBBBB' } }, right: { style: 'thin', color: { argb: 'FFBBBBBB' } } };
   const RD = '#,##0.00', M2 = '#,##0.00', PCT = '0.0%';
 
-  ws.columns = [{ width: 7 }, { width: 46 }, { width: 11 }, { width: 11 }, { width: 15 }, ...T.map(() => ({ width: 11 })), { width: 8 }, { width: 15 }, { width: 8 }, { width: 15 }, { width: 8 }, { width: 15 }];
+  ws.columns = [{ width: 15 }, { width: 46 }, { width: 11 }, { width: 11 }, { width: 15 }, ...T.map(() => ({ width: 11 })), { width: 8 }, { width: 15 }, { width: 8 }, { width: 15 }, { width: 8 }, { width: 15 }];
   const enc = [['Proyecto:', m.proyecto, 'Contratista:', m.contratista], ['Cliente:', m.cliente, 'Cotización:', m.cotizacion], ['Cubicación No.:', String(m.numero).padStart(3, '0'), 'Fecha:', m.fecha]];
+  // v8.117.1: logo de la empresa arriba (filas 1-4)
+  const OFF = 4;
+  if (logoUrl) {
+    try {
+      const blob = await (await fetch(logoUrl)).blob();
+      const b64 = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.onerror = rej; fr.readAsDataURL(blob); });
+      const img = await new Promise((res) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = URL.createObjectURL(blob); });
+      const alto = 56, ancho = img ? Math.round(alto * img.naturalWidth / img.naturalHeight) : 78;
+      const id = wb.addImage({ base64: b64, extension: 'png' });
+      ws.addImage(id, { tl: { col: 0.15, row: 0.15 }, ext: { width: Math.min(ancho, 100), height: alto } });
+    } catch { /* sin logo si no carga */ }
+  }
+  if (empresa) { const c = ws.getRow(2).getCell(2); c.value = empresa; c.font = { bold: true, size: 14, color: { argb: 'FFCC0000' } }; }
+  const t = ws.getRow(3).getCell(2); t.value = `CUBICACIÓN No. ${String(m.numero).padStart(3, '0')}`; t.font = { bold: true, size: 11 };
   enc.forEach((e, i) => {
-    const r = ws.getRow(i + 1);
-    r.getCell(1).value = e[0]; ws.mergeCells(i + 1, 1, i + 1, 1);
+    const r = ws.getRow(i + 1 + OFF);
+    r.getCell(1).value = e[0]; 
     r.getCell(2).value = e[1];
-    r.getCell(3).value = e[2]; ws.mergeCells(i + 1, 3, i + 1, 4);
+    r.getCell(3).value = e[2]; ws.mergeCells(i + 1 + OFF, 3, i + 1 + OFF, 4);
     r.getCell(5).value = e[3];
     [1, 3].forEach(k => { fill(r.getCell(k), SALMON); r.getCell(k).font = { bold: true }; });
     [1, 2, 3, 5].forEach(k => { r.getCell(k).border = borde; });
   });
-  const h1 = 5, h2 = 6;
+  const h1 = 5 + OFF, h2 = 6 + OFF;
   const set = (r, c, v, opts = {}) => { const cell = ws.getRow(r).getCell(c); cell.value = v; Object.assign(cell, opts); cell.border = borde; return cell; };
   ['No.', 'DESCRIPCIÓN', 'CANT. (m²)', 'P.U. (RD$)', 'VALOR (RD$)'].forEach((t, i) => { set(h1, i + 1, t); ws.mergeCells(h1, i + 1, h2, i + 1); });
   if (nT) { set(h1, 6, 'Avance en obra por tarea (m²)'); ws.mergeCells(h1, 6, h1, 5 + nT); T.forEach((t, i) => set(h2, 6 + i, t.peso ? `${t.nombre} (${t.peso}%)` : t.nombre)); }

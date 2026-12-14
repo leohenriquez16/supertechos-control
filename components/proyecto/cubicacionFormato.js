@@ -94,6 +94,7 @@ export function armarModeloCubicacion({ c, previas = [], proyecto, sistemas = {}
       monto: r2(proyecto.anticipoMonto), pct: Number(proyecto.amortizacionPct) || 0,
       anterior: r2(prevAmort), estaCub: r2(actual.amort), acumulado: r2(prevAmort + actual.amort),
       pendiente: r2(Math.max(0, Number(proyecto.anticipoMonto) - prevAmort - actual.amort)),
+      pctContrato: contratoSub > 0 ? (Number(proyecto.anticipoMonto) / (contratoSub * (1 + itbisPct / 100))) * 100 : 0,
     } : null,
   };
 }
@@ -101,6 +102,7 @@ export function armarModeloCubicacion({ c, previas = [], proyecto, sistemas = {}
 const pctDe = (rd, base) => (base > 0 ? (rd / base) * 100 : 0);
 
 export function htmlCubicacionFormato(m, { membrete = '', membreteCss = '', conPrint = false } = {}) {
+  const pa = (v) => (m.anticipo?.monto > 0 ? `${((v / m.anticipo.monto) * 100).toFixed(2)}%` : '');
   const T = m.tareasCols;
   const fila = (f, i, gi) => `<tr>
     <td class="c">${gi + 1}.${i + 1}</td><td>${esc(f.desc)}</td><td class="n">${num(f.cant)}</td><td class="n">${num(f.pu)}</td><td class="n">${num(f.valor)}</td>
@@ -149,12 +151,13 @@ export function htmlCubicacionFormato(m, { membrete = '', membreteCss = '', conP
     ${(m.actual.amort || m.acumulada.amort) ? pie('amort', 'AMORTIZACIÓN DEL ANTICIPO') : ''}
     ${pie('neto', 'NETO A PAGAR', ' pn')}
   </table>
-  ${m.anticipo ? `<table class="enc" style="margin-top:10px"><tr><td class="k" colspan="2">Amortización del anticipo (${m.anticipo.pct}% del total con ITBIS de cada cubicación)</td></tr>
-    <tr><td>Anticipo recibido</td><td style="text-align:right">RD$ ${num(m.anticipo.monto)}</td></tr>
-    <tr><td>Amortizado en cubicaciones anteriores</td><td style="text-align:right">RD$ ${num(m.anticipo.anterior)}</td></tr>
-    <tr><td>Amortizado en esta cubicación</td><td style="text-align:right">RD$ ${num(m.anticipo.estaCub)}</td></tr>
-    <tr><td><b>Total amortizado</b></td><td style="text-align:right"><b>RD$ ${num(m.anticipo.acumulado)}</b></td></tr>
-    <tr><td><b>Pendiente por amortizar</b></td><td style="text-align:right;background:#FFF1C9"><b>RD$ ${num(m.anticipo.pendiente)}</b></td></tr></table>` : ''}
+  ${m.anticipo ? `<table class="enc" style="margin-top:10px"><tr><td class="k" colspan="3">Amortización del anticipo (${m.anticipo.pct}% del total con ITBIS de cada cubicación)</td></tr>
+    <tr><td></td><td class="k" style="text-align:right">RD$</td><td class="k" style="text-align:right">% del anticipo</td></tr>
+    <tr><td>Anticipo recibido${m.anticipo.pctContrato ? ` (${m.anticipo.pctContrato.toFixed(2)}% del contrato con ITBIS)` : ''}</td><td style="text-align:right">RD$ ${num(m.anticipo.monto)}</td><td style="text-align:right">100.00%</td></tr>
+    <tr><td>Amortizado en cubicaciones anteriores</td><td style="text-align:right">RD$ ${num(m.anticipo.anterior)}</td><td style="text-align:right">${pa(m.anticipo.anterior)}</td></tr>
+    <tr><td>Amortizado en esta cubicación</td><td style="text-align:right">RD$ ${num(m.anticipo.estaCub)}</td><td style="text-align:right">${pa(m.anticipo.estaCub)}</td></tr>
+    <tr><td><b>Total amortizado</b></td><td style="text-align:right"><b>RD$ ${num(m.anticipo.acumulado)}</b></td><td style="text-align:right"><b>${pa(m.anticipo.acumulado)}</b></td></tr>
+    <tr><td><b>Pendiente por amortizar</b></td><td style="text-align:right;background:#FFF1C9"><b>RD$ ${num(m.anticipo.pendiente)}</b></td><td style="text-align:right;background:#FFF1C9"><b>${pa(m.anticipo.pendiente)}</b></td></tr></table>` : ''}
   <div style="margin-top:6px;color:#666">Se cubican los m² con el sistema completo terminado. Las columnas por tarea son el avance reportado en obra.</div>
   <div class="firmas"><div>Por ${esc(m.contratista)}</div><div>Revisado y aprobado por el cliente<br>Nombre, firma y fecha</div></div>
   ${conPrint ? '<script>window.onload = function(){ setTimeout(function(){ window.print(); }, 300); }<\/script>' : ''}
@@ -270,15 +273,18 @@ export async function descargarExcelCubicacion(m, nombreArchivo, { logoUrl = nul
   if (m.anticipo) {
     const a = m.anticipo;
     const filasA = [[`Amortización del anticipo (${a.pct}% del total con ITBIS de cada cubicación)`, null],
-      ['Anticipo recibido', a.monto], ['Amortizado en cubicaciones anteriores', a.anterior], ['Amortizado en esta cubicación', a.estaCub]];
+      [`Anticipo recibido${a.pctContrato ? ` (${a.pctContrato.toFixed(2)}% del contrato con ITBIS)` : ''}`, a.monto], ['Amortizado en cubicaciones anteriores', a.anterior], ['Amortizado en esta cubicación', a.estaCub]];
     const r0 = r;
     filasA.forEach(([t, v], i) => {
       set(r, 2, t); const cv = set(r, 3, v, { numFmt: RD }); ws.mergeCells(r, 3, r, 5);
-      if (i === 0) { fill(ws.getRow(r).getCell(2), SALMON); ws.getRow(r).getCell(2).font = { bold: true }; }
+      if (i === 0) { fill(ws.getRow(r).getCell(2), SALMON); ws.getRow(r).getCell(2).font = { bold: true }; set(r, 6, '% del anticipo', { font: { bold: true } }); fill(ws.getRow(r).getCell(6), SALMON); }
+      else set(r, 6, { formula: `IF($C$${r0 + 1}=0,0,C${r}/$C$${r0 + 1})` }, { numFmt: '0.00%' });
       void cv; r++;
     });
-    set(r, 2, 'Total amortizado', { font: { bold: true } }); set(r, 3, { formula: `C${r0 + 2}+C${r0 + 3}` }, { numFmt: RD, font: { bold: true } }); ws.mergeCells(r, 3, r, 5); r++;
-    set(r, 2, 'Pendiente por amortizar', { font: { bold: true } }); const cp = set(r, 3, { formula: `MAX(0,C${r0 + 1}-C${r - 1})` }, { numFmt: RD, font: { bold: true } }); fill(cp, 'FFFFF1C9'); ws.mergeCells(r, 3, r, 5); r += 2;
+    set(r, 2, 'Total amortizado', { font: { bold: true } }); set(r, 3, { formula: `C${r0 + 2}+C${r0 + 3}` }, { numFmt: RD, font: { bold: true } }); ws.mergeCells(r, 3, r, 5);
+    set(r, 6, { formula: `IF($C$${r0 + 1}=0,0,C${r}/$C$${r0 + 1})` }, { numFmt: '0.00%', font: { bold: true } }); r++;
+    set(r, 2, 'Pendiente por amortizar', { font: { bold: true } }); const cp = set(r, 3, { formula: `MAX(0,C${r0 + 1}-C${r - 1})` }, { numFmt: RD, font: { bold: true } }); fill(cp, 'FFFFF1C9'); ws.mergeCells(r, 3, r, 5);
+    fill(set(r, 6, { formula: `IF($C$${r0 + 1}=0,0,C${r}/$C$${r0 + 1})` }, { numFmt: '0.00%', font: { bold: true } }), 'FFFFF1C9'); r += 2;
   }
   ws.getRow(r).getCell(2).value = 'Se cubican los m² con el sistema completo terminado. Las columnas por tarea son el avance reportado en obra.';
   ws.getRow(r).getCell(2).font = { italic: true, color: { argb: 'FF666666' }, size: 9 };

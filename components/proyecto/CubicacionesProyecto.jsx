@@ -7,7 +7,8 @@
 // - Histórico de cubicaciones. Aditivo.
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { X, Loader2, Plus, Trash2, Save, Calculator, FileText } from 'lucide-react';
+import { X, Loader2, Plus, Trash2, Save, Calculator, FileText, Printer, ChevronDown, ChevronRight } from 'lucide-react';
+import { membreteHTML, MEMBRETE_CSS } from '../../lib/membrete';
 import * as db from '../../lib/db';
 import { formatRD, formatNum } from '../../lib/helpers/formato';
 import { calcAvanceArea } from '../../lib/helpers/calculos';
@@ -17,6 +18,8 @@ export default function CubicacionesProyecto({ proyecto, usuario, esAdmin, data,
   const [cubs, setCubs] = useState([]);
   const [guardando, setGuardando] = useState(false);
   const [nueva, setNueva] = useState(false);
+  const [abiertaId, setAbiertaId] = useState(null); // v8.114.0: cubicación del histórico abierta
+  const [ocs, setOcs] = useState([]);
 
   // Config
   const [cfg, setCfg] = useState({
@@ -30,11 +33,20 @@ export default function CubicacionesProyecto({ proyecto, usuario, esAdmin, data,
   const areas = proyecto.areas || [];
   const totalM2 = areas.reduce((a, ar) => a + (Number(ar.m2) || 0), 0);
   const valorContrato = proyecto.valorCotizacion ?? proyecto.montoFinalCubicado ?? 0;
-  const precioBase = totalM2 > 0 && valorContrato ? Math.round((valorContrato / totalM2) * 100) / 100 : 0;
+  // v8.114.0: precio por área. Si el área tiene precio de venta propio, ese (0 = no se cobra: lavado,
+  // juntas internas…). Si no, el de la cotización SIN ITBIS repartido entre los m² COTIZADOS de las
+  // áreas sin precio propio. Antes se dividía el total CON ITBIS entre todos los m² (C5829 salió a 621).
+  const ocsAplicadasMonto = ocs.filter(o => o.estado === 'aplicada').reduce((a, o) => a + (Number(o.montoTotal) || 0), 0);
+  const tienePrecio = (ar) => ar.precioVentaM2 !== undefined && ar.precioVentaM2 !== null && ar.precioVentaM2 !== '';
+  const m2Cot = (ar) => (ar.m2Cotizado != null && ar.m2Cotizado !== '' ? Number(ar.m2Cotizado) : Number(ar.m2)) || 0;
+  const m2SinPrecio = areas.filter(ar => !ar.origenOc && !tienePrecio(ar)).reduce((a, ar) => a + m2Cot(ar), 0);
+  const precioBase = m2SinPrecio > 0 && valorContrato ? Math.round(((Number(valorContrato) - ocsAplicadasMonto) / 1.18 / m2SinPrecio) * 100) / 100 : 0;
+  const precioArea = (ar) => tienePrecio(ar) ? Number(ar.precioVentaM2) || 0 : precioBase;
 
   const recargar = async () => {
     setLoading(true);
     try { setCubs(await db.listarCubicaciones(proyecto.id)); } catch (e) { console.warn(e?.message); }
+    try { setOcs(await db.listarOrdenesCambio(proyecto.id)); } catch (e) { console.warn('OCs:', e?.message); }
     setLoading(false);
   };
   useEffect(() => { recargar(); /* eslint-disable-next-line */ }, [proyecto.id]);
@@ -51,25 +63,59 @@ export default function CubicacionesProyecto({ proyecto, usuario, esAdmin, data,
 
   // m² EJECUTADO acumulado por área, tomado del avance real de la obra
   // (% de avance del área × m² del área). Misma data y mismas áreas del proyecto.
+  // v8.114.0 (Leo): se cubica la partida COMPLETA, no por tarea: m² terminados = los m² que tienen
+  // TODAS las tareas del sistema hechas (el menor de los m² reportados entre tareas).
   const m2EjecutadoObra = (ar) => {
     const sistemas = data?.sistemas || {};
     const sistemaArea = sistemas[ar.sistemaId || proyecto.sistema];
-    if (!sistemaArea || !data?.reportes) return 0;
-    try { const { porcentaje } = calcAvanceArea(proyecto, ar.id, data.reportes, sistemaArea); return Math.round((porcentaje / 100) * (Number(ar.m2) || 0) * 100) / 100; }
-    catch { return 0; }
+    if (!sistemaArea || !data?.reportes || !(sistemaArea.tareas || []).length) return 0;
+    try {
+      const { m2PorTarea } = calcAvanceArea(proyecto, ar.id, data.reportes, sistemaArea);
+      const min = Math.min(...sistemaArea.tareas.map(t => Math.min(Number(m2PorTarea[t.id]) || 0, Number(ar.m2) || 0)));
+      return Math.round(min * 100) / 100;
+    } catch { return 0; }
   };
+
 
   // Form de nueva cubicación: filas por área. m² del período se precarga del avance:
   // (m² ejecutado en obra) − (m² ya cubicado en períodos anteriores).
   const [filas, setFilas] = useState([]);
   const [fecha, setFecha] = useState(() => new Date().toISOString().split('T')[0]);
-  const iniciarNueva = () => {
-    setFilas(areas.map(ar => {
+  // v8.114.0: cada área se cubica hasta sus m² COTIZADOS; lo que pase de ahí sale abajo como renglón
+  // de la orden de cambio («OC-1 · Área Principal (ampliación)»), aunque sea la misma área.
+  const filasBase = () => {
+    const out = [];
+    const exceso = {}; // m² ejecutados por encima de lo cotizado, por área
+    for (const ar of areas) {
+      if (ar.origenOc) continue; // área creada por una OC: va en su renglón de OC
+      const tope = m2Cot(ar);
+      const ejec = m2EjecutadoObra(ar);
+      exceso[ar.id] = Math.max(0, ejec - tope);
       const yaCubic = m2AcumPorArea[ar.id] || 0;
-      const ejecutado = m2EjecutadoObra(ar);
-      const sugerido = Math.max(0, Math.round((ejecutado - yaCubic) * 100) / 100);
-      return { areaId: ar.id, areaNombre: ar.nombre || 'Área', m2TotalArea: Number(ar.m2) || 0, m2AcumuladoAnterior: yaCubic, m2EjecutadoObra: ejecutado, m2EstePeriodo: sugerido || '', precioM2: precioBase };
-    }));
+      const ejecTope = Math.min(ejec, tope);
+      out.push({ areaId: ar.id, areaNombre: ar.nombre || 'Área', m2TotalArea: tope, m2AcumuladoAnterior: yaCubic, m2EjecutadoObra: ejecTope,
+        m2EstePeriodo: Math.max(0, Math.round((ejecTope - yaCubic) * 100) / 100) || '', precioM2: precioArea(ar), noFacturable: precioArea(ar) === 0 });
+    }
+    for (const oc of [...ocs].sort((x, y) => x.numero - y.numero)) {
+      if (!['aprobada_cliente', 'aplicada'].includes(oc.estado)) continue;
+      (oc.lineas || []).forEach((l, i) => {
+        const m2 = Number(l.m2) || 0;
+        if (m2 <= 0) return; // las rebajas no se cubican
+        const key = `oc_${oc.id}_${i}`;
+        const arNueva = areas.find(ar => ar.id === l.areaId && ar.origenOc);
+        let ejec = 0;
+        if (arNueva) ejec = Math.min(m2EjecutadoObra(arNueva), m2);
+        else if (l.areaId && exceso[l.areaId] > 0) { ejec = Math.min(exceso[l.areaId], m2); exceso[l.areaId] -= ejec; }
+        const yaCubic = m2AcumPorArea[key] || 0;
+        out.push({ areaId: key, areaNombre: `OC-${oc.numero} · ${String(l.nombreArea || 'Área').replace(/ \(OC-\d+\)$/, '')} (ampliación)`, m2TotalArea: m2,
+          m2AcumuladoAnterior: yaCubic, m2EjecutadoObra: Math.round(ejec * 100) / 100,
+          m2EstePeriodo: Math.max(0, Math.round((ejec - yaCubic) * 100) / 100) || '', precioM2: Number(l.precioM2) || 0, ocNumero: oc.numero });
+      });
+    }
+    return out;
+  };
+  const iniciarNueva = () => {
+    setFilas(filasBase());
     setNueva(true);
   };
   const setFila = (i, campo, val) => setFilas(prev => prev.map((f, idx) => idx === i ? { ...f, [campo]: val } : f));
@@ -114,7 +160,7 @@ export default function CubicacionesProyecto({ proyecto, usuario, esAdmin, data,
     try {
       await db.crearCubicacion({
         proyectoId: proyecto.id, fechaCubicacion: fecha,
-        areasCubicadas: calc.rows.map(r => ({ areaId: r.areaId, areaNombre: r.areaNombre, m2TotalArea: r.m2TotalArea, m2AcumuladoAnterior: r.m2AcumuladoAnterior, m2EstePeriodo: r.m2EstePeriodo, m2Acumulado: r.m2Acumulado, precioM2: r.precioM2, subtotal: r.subtotal })),
+        areasCubicadas: calc.rows.map(r => ({ areaId: r.areaId, areaNombre: r.areaNombre, m2TotalArea: r.m2TotalArea, m2AcumuladoAnterior: r.m2AcumuladoAnterior, m2EstePeriodo: r.m2EstePeriodo, m2Acumulado: r.m2Acumulado, precioM2: r.precioM2, subtotal: r.subtotal, ...(r.ocNumero ? { ocNumero: r.ocNumero } : {}) })),
         subtotalGeneral: calc.subtotalGeneral, retencionPct: Number(cfg.retencionPct) || 0, retencionMonto: calc.retencionMonto,
         amortizacionMonto: calc.amortizacionMonto, itbisPct: ITBIS_PCT, itbisMonto: calc.itbisMonto, total: calc.total,
         creadoPorId: usuario?.id, creadoPorNombre: usuario?.nombre,
@@ -124,6 +170,35 @@ export default function CubicacionesProyecto({ proyecto, usuario, esAdmin, data,
     setGuardando(false);
   };
   const borrar = async (id) => { if (!confirm('¿Eliminar esta cubicación?')) return; try { await db.eliminarCubicacion(id); await recargar(); } catch (e) { alert('Error: ' + (e.message || e)); } };
+
+  // v8.114.0: PDF de una cubicación guardada (hoja timbrada)
+  const imprimirCubicacion = (c) => {
+    const w = window.open('', '_blank');
+    if (!w) { alert('El navegador bloqueó la ventana. Permite ventanas emergentes para imprimir.'); return; }
+    const esc = (x) => String(x ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    const filasC = (c.areasCubicadas || []).filter(a => (Number(a.m2EstePeriodo) || 0) > 0 && (Number(a.precioM2) || 0) > 0);
+    const tc = (Number(c.subtotalGeneral) || 0) + (Number(c.itbisMonto) || 0);
+    w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Cubicación ${c.numero} ${esc(proyecto.referenciaOdoo || '')} ${esc(proyecto.cliente || '')}</title><style>
+      @page { size: letter; margin: 14mm; } body { font-family: Arial, sans-serif; color: #111; font-size: 12px; } ${MEMBRETE_CSS}
+      h2 { color: #D71920; margin: 0 0 4px; } table { border-collapse: collapse; width: 100%; margin-top: 10px; }
+      th, td { border: 1px solid #ccc; padding: 5px 6px; } th { background: #f3f3f3; text-align: left; } td.n { text-align: right; font-variant-numeric: tabular-nums; }
+      .tot td { font-weight: bold; } .firmas { display: flex; gap: 40px; margin-top: 60px; } .firmas div { flex: 1; border-top: 1px solid #333; padding-top: 6px; text-align: center; }
+    </style></head><body>${membreteHTML(proyecto.company || proyecto.empresaEjecutora)}
+      <h2>Cubicación No. ${c.numero}</h2>
+      <div><b>Cliente:</b> ${esc(proyecto.cliente || '')} · <b>Cotización:</b> ${esc(proyecto.referenciaOdoo || '')}</div>
+      <div><b>Proyecto:</b> ${esc(proyecto.nombre || '')}</div><div><b>Fecha:</b> ${esc(c.fechaCubicacion)}</div>
+      <table><tr><th>Partida</th><th style="text-align:right">m² contrato</th><th style="text-align:right">Acum. anterior</th><th style="text-align:right">Este período</th><th style="text-align:right">Acumulado</th><th style="text-align:right">RD$/m²</th><th style="text-align:right">Monto</th></tr>
+      ${filasC.map(a => `<tr><td>${esc(a.areaNombre)}</td><td class="n">${formatNum(a.m2TotalArea)}</td><td class="n">${formatNum(a.m2AcumuladoAnterior)}</td><td class="n">${formatNum(a.m2EstePeriodo)}</td><td class="n">${formatNum(a.m2Acumulado)}</td><td class="n">${formatRD(a.precioM2)}</td><td class="n">${formatRD(a.subtotal)}</td></tr>`).join('')}
+      <tr class="tot"><td colspan="6" style="text-align:right">Subtotal</td><td class="n">${formatRD(c.subtotalGeneral)}</td></tr>
+      <tr><td colspan="6" style="text-align:right">ITBIS (${c.itbisPct || 18}%)</td><td class="n">${formatRD(c.itbisMonto)}</td></tr>
+      <tr class="tot"><td colspan="6" style="text-align:right">Total con ITBIS</td><td class="n">${formatRD(tc)}</td></tr>
+      ${Number(c.retencionMonto) ? `<tr><td colspan="6" style="text-align:right">Retención (${c.retencionPct || 0}%)</td><td class="n">– ${formatRD(c.retencionMonto)}</td></tr>` : ''}
+      ${Number(c.amortizacionMonto) ? `<tr><td colspan="6" style="text-align:right">Amortización del anticipo</td><td class="n">– ${formatRD(c.amortizacionMonto)}</td></tr>` : ''}
+      <tr class="tot"><td colspan="6" style="text-align:right">Neto a pagar</td><td class="n">${formatRD(c.total)}</td></tr></table>
+      <div class="firmas"><div>Por ${proyecto.empresaEjecutora === 'prouco' ? 'Prouco Group Dominicana, SRL' : 'LH Super Techos, SRL'}</div><div>Aprobado por el cliente<br>Nombre, firma y fecha</div></div>
+      <script>window.onload = function(){ setTimeout(function(){ window.print(); }, 300); }<\/script></body></html>`);
+    w.document.close();
+  };
 
   const activo = cfg.facturacionPorCubicaciones;
   const anticipo = Number(cfg.anticipoMonto) || 0;
@@ -201,7 +276,7 @@ export default function CubicacionesProyecto({ proyecto, usuario, esAdmin, data,
                             const rest = r.m2TotalArea - r.m2AcumuladoAnterior;
                             return (
                               <tr key={r.areaId} className="border-t border-zinc-800/60">
-                                <td className="py-1 pr-2 font-bold truncate max-w-[120px]">{r.areaNombre}</td>
+                                <td className={`py-1 pr-2 font-bold truncate max-w-[160px] ${r.ocNumero ? 'text-amber-300' : ''}`} title={r.areaNombre}>{r.areaNombre}{r.noFacturable && <div className="text-[9px] text-zinc-500 font-normal">no se cobra (precio 0)</div>}</td>
                                 <td className="py-1 px-1 text-right tabular-nums text-zinc-400">{formatNum(r.m2TotalArea)}</td>
                                 <td className="py-1 px-1 text-right tabular-nums text-zinc-500">{formatNum(r.m2AcumuladoAnterior)}</td>
                                 <td className="py-1 px-1 text-right tabular-nums text-green-400" title="m² ejecutado según el avance de la obra">{formatNum(r.m2EjecutadoObra || 0)}</td>
@@ -236,15 +311,37 @@ export default function CubicacionesProyecto({ proyecto, usuario, esAdmin, data,
                   <div className="text-[10px] uppercase tracking-widest text-zinc-500 font-bold mb-2">Histórico ({cubs.length})</div>
                   {loading ? <div className="text-center py-4"><Loader2 className="w-4 h-4 animate-spin text-zinc-500 mx-auto" /></div>
                     : cubs.length === 0 ? <div className="text-xs text-zinc-600">Aún no hay cubicaciones.</div>
-                      : <div className="space-y-1.5">{cubs.map(c => (
+                      : <div className="space-y-1.5">{cubs.map(c => {
+                        const ab = abiertaId === c.id;
+                        return (
                         <div key={c.id} className="bg-zinc-900 border border-zinc-800 rounded-card p-2.5 text-xs">
-                          <div className="flex items-center justify-between">
-                            <div className="font-bold">#{c.numero} · {c.fechaCubicacion}{c.facturaOdooNumero ? <span className="text-[10px] text-zinc-500 ml-2">Fact. {c.facturaOdooNumero}</span> : ''}</div>
-                            <div className="flex items-center gap-2"><span className="font-black text-green-300">{formatRD(c.total)}</span>{esAdmin && <button onClick={() => borrar(c.id)} className="text-zinc-500 hover:text-red-400"><Trash2 className="w-3.5 h-3.5" /></button>}</div>
+                          <div className="flex items-center justify-between gap-2">
+                            <button onClick={() => setAbiertaId(ab ? null : c.id)} className="font-bold flex items-center gap-1 text-left">{ab ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}#{c.numero} · {c.fechaCubicacion}{c.facturaOdooNumero ? <span className="text-[10px] text-zinc-500 ml-2">Fact. {c.facturaOdooNumero}</span> : ''}</button>
+                            <div className="flex items-center gap-2"><span className="font-black text-green-300">{formatRD(c.total)}</span>
+                              <button onClick={() => imprimirCubicacion(c)} title="Imprimir PDF" className="text-zinc-500 hover:text-white"><Printer className="w-3.5 h-3.5" /></button>
+                              {esAdmin && <button onClick={() => borrar(c.id)} className="text-zinc-500 hover:text-red-400"><Trash2 className="w-3.5 h-3.5" /></button>}</div>
                           </div>
                           <div className="text-[10px] text-zinc-500 mt-0.5">Subtotal {formatRD(c.subtotalGeneral)} · ITBIS {formatRD(c.itbisMonto)} · retención {formatRD(c.retencionMonto)} · amortización {formatRD(c.amortizacionMonto)} · {(c.areasCubicadas || []).reduce((a, x) => a + (Number(x.m2EstePeriodo) || 0), 0).toFixed(2)} m²</div>
+                          {ab && (
+                            <div className="overflow-x-auto mt-2">
+                              <table className="w-full text-[11px]">
+                                <thead><tr className="text-zinc-500 uppercase text-[9px] tracking-wider text-left"><th className="py-1 pr-2">Partida</th><th className="py-1 px-1 text-right">m² total</th><th className="py-1 px-1 text-right">ant.</th><th className="py-1 px-1 text-right">período</th><th className="py-1 px-1 text-right">acum.</th><th className="py-1 px-1 text-right">RD$/m²</th><th className="py-1 pl-1 text-right">Monto</th></tr></thead>
+                                <tbody>{(c.areasCubicadas || []).map((a, i) => (
+                                  <tr key={i} className="border-t border-zinc-800/60">
+                                    <td className={`py-1 pr-2 font-bold ${a.ocNumero ? 'text-amber-300' : ''}`}>{a.areaNombre}</td>
+                                    <td className="py-1 px-1 text-right tabular-nums text-zinc-400">{formatNum(a.m2TotalArea)}</td>
+                                    <td className="py-1 px-1 text-right tabular-nums text-zinc-500">{formatNum(a.m2AcumuladoAnterior)}</td>
+                                    <td className="py-1 px-1 text-right tabular-nums">{formatNum(a.m2EstePeriodo)}</td>
+                                    <td className="py-1 px-1 text-right tabular-nums">{formatNum(a.m2Acumulado)}</td>
+                                    <td className="py-1 px-1 text-right tabular-nums">{formatRD(a.precioM2)}</td>
+                                    <td className="py-1 pl-1 text-right tabular-nums font-bold">{formatRD(a.subtotal)}</td>
+                                  </tr>))}</tbody>
+                              </table>
+                            </div>
+                          )}
                         </div>
-                      ))}</div>}
+                        );
+                      })}</div>}
                 </div>
               </>
             )}

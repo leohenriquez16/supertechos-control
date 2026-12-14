@@ -15,6 +15,7 @@ import * as db from '../../lib/db';
 import { formatRD, formatNum } from '../../lib/helpers/formato';
 import { calcAvanceArea } from '../../lib/helpers/calculos';
 import { refsDeObra } from '../../lib/helpers/refsObra';
+import { preciosAreasDesdeCotizacion } from '../../lib/helpers/preciosCotizacion';
 
 export default function CubicacionesProyecto({ proyecto, usuario, esAdmin, data, onCerrar, onRecargar }) {
   const [loading, setLoading] = useState(true);
@@ -69,6 +70,19 @@ export default function CubicacionesProyecto({ proyecto, usuario, esAdmin, data,
     proximaCubicacionFecha: proyecto.proximaCubicacionFecha || '',
   });
 
+  // v8.119.0: precio de cada área sin precio propio = el de SU línea en la cotización de Odoo
+  // (descuento aplicado, sin ITBIS). El promedio del contrato queda solo como último recurso.
+  const [lineasCot, setLineasCot] = useState(null);
+  useEffect(() => {
+    if (!proyecto.referenciaOdoo) return;
+    let vivo = true;
+    fetch(`/api/odoo/lineas-cotizacion?ref=${encodeURIComponent(proyecto.referenciaOdoo)}`).then(x => x.json())
+      .then(r => vivo && setLineasCot(r?.lineas || [])).catch(() => vivo && setLineasCot([]));
+    return () => { vivo = false; };
+  }, [proyecto.referenciaOdoo]);
+  const preciosOdoo = useMemo(() => preciosAreasDesdeCotizacion((proyecto.areas || []).filter(a => !(a.precioVentaM2 !== undefined && a.precioVentaM2 !== null && a.precioVentaM2 !== '')), lineasCot || [], data?.sistemas || {}),
+    [proyecto.areas, lineasCot, data?.sistemas]);
+
   const areas = proyecto.areas || [];
   const totalM2 = areas.reduce((a, ar) => a + (Number(ar.m2) || 0), 0);
   const valorContrato = proyecto.valorCotizacion ?? proyecto.montoFinalCubicado ?? 0;
@@ -78,9 +92,10 @@ export default function CubicacionesProyecto({ proyecto, usuario, esAdmin, data,
   const ocsAplicadasMonto = ocs.filter(o => o.estado === 'aplicada').reduce((a, o) => a + (Number(o.montoTotal) || 0), 0);
   const tienePrecio = (ar) => ar.precioVentaM2 !== undefined && ar.precioVentaM2 !== null && ar.precioVentaM2 !== '';
   const m2Cot = (ar) => (ar.m2Cotizado != null && ar.m2Cotizado !== '' ? Number(ar.m2Cotizado) : Number(ar.m2)) || 0;
-  const m2SinPrecio = areas.filter(ar => !ar.origenOc && !tienePrecio(ar)).reduce((a, ar) => a + m2Cot(ar), 0);
-  const precioBase = m2SinPrecio > 0 && valorContrato ? Math.round(((Number(valorContrato) - ocsAplicadasMonto) / 1.18 / m2SinPrecio) * 100) / 100 : 0;
-  const precioArea = (ar) => tienePrecio(ar) ? Number(ar.precioVentaM2) || 0 : precioBase;
+  const m2SinPrecio = areas.filter(ar => !ar.origenOc && !tienePrecio(ar) && !preciosOdoo[ar.id]).reduce((a, ar) => a + m2Cot(ar), 0);
+  const ventaConPrecioOdoo = areas.filter(ar => !tienePrecio(ar) && preciosOdoo[ar.id]).reduce((a, ar) => a + m2Cot(ar) * preciosOdoo[ar.id].precio, 0);
+  const precioBase = m2SinPrecio > 0 && valorContrato ? Math.max(0, Math.round(((Number(valorContrato) - ocsAplicadasMonto) / 1.18 - ventaConPrecioOdoo) / m2SinPrecio * 100) / 100) : 0;
+  const precioArea = (ar) => tienePrecio(ar) ? Number(ar.precioVentaM2) || 0 : (preciosOdoo[ar.id]?.precio ?? precioBase);
 
   const recargar = async () => {
     setLoading(true);

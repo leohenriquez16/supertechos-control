@@ -123,6 +123,11 @@ export default function CubicacionesProyecto({ proyecto, usuario, esAdmin, data,
   const [fecha, setFecha] = useState(() => new Date().toISOString().split('T')[0]);
   // v8.114.0: cada área se cubica hasta sus m² COTIZADOS; lo que pase de ahí sale abajo como renglón
   // de la orden de cambio («OC-1 · Área Principal (ampliación)»), aunque sea la misma área.
+  // v8.115.2: el renglón dice área + sistema («Área Principal · Lavado a Presion»): en C5829 había dos
+  // «Área Principal» (EverThane y lavado) y no se sabía cuál era cuál.
+  const nombreSistema = (ar) => { const sis = data?.sistemas?.[ar.sistemaId || proyecto.sistema]; return sis?.nombre ? String(sis.nombre).replace(/\s*\(.*\)\s*$/, '').trim() : ''; };
+  const nombreArea = (ar) => [ar.nombre || 'Área', nombreSistema(ar)].filter(Boolean).join(' · ');
+  const nombreFila = (a) => { const ar = areas.find(x => x.id === a.areaId); return ar ? nombreArea(ar) : a.areaNombre; };
   const filasBase = () => {
     const out = [];
     const exceso = {}; // m² ejecutados por encima de lo cotizado, por área
@@ -133,7 +138,7 @@ export default function CubicacionesProyecto({ proyecto, usuario, esAdmin, data,
       exceso[ar.id] = Math.max(0, ejec - tope);
       const yaCubic = m2AcumPorArea[ar.id] || 0;
       const ejecTope = Math.min(ejec, tope);
-      out.push({ areaId: ar.id, areaNombre: ar.nombre || 'Área', m2TotalArea: tope, m2AcumuladoAnterior: yaCubic, m2EjecutadoObra: ejecTope,
+      out.push({ areaId: ar.id, areaNombre: nombreArea(ar), m2TotalArea: tope, m2AcumuladoAnterior: yaCubic, m2EjecutadoObra: ejecTope,
         m2EstePeriodo: Math.max(0, Math.round((ejecTope - yaCubic) * 100) / 100) || '', precioM2: precioArea(ar), noFacturable: precioArea(ar) === 0 });
     }
     for (const oc of [...ocs].sort((x, y) => x.numero - y.numero)) {
@@ -174,7 +179,7 @@ export default function CubicacionesProyecto({ proyecto, usuario, esAdmin, data,
     const base = filasBase();
     const guardadas = (editando.areasCubicadas || []).map(a => {
       const b = base.find(x => x.areaId === a.areaId) || {};
-      return { ...b, areaId: a.areaId, areaNombre: a.areaNombre, m2TotalArea: b.m2TotalArea ?? a.m2TotalArea,
+      return { ...b, areaId: a.areaId, areaNombre: b.areaNombre || a.areaNombre, m2TotalArea: b.m2TotalArea ?? a.m2TotalArea,
         m2AcumuladoAnterior: m2AcumPorArea[a.areaId] || 0, m2EjecutadoObra: b.m2EjecutadoObra ?? 0,
         m2EstePeriodo: a.m2EstePeriodo, precioM2: a.precioM2, ...(a.ocNumero ? { ocNumero: a.ocNumero } : {}) };
     });
@@ -251,7 +256,7 @@ export default function CubicacionesProyecto({ proyecto, usuario, esAdmin, data,
       <div><b>Cliente:</b> ${esc(proyecto.cliente || '')} · <b>Cotización:</b> ${esc(proyecto.referenciaOdoo || '')}</div>
       <div><b>Proyecto:</b> ${esc(proyecto.nombre || '')}</div><div><b>Fecha:</b> ${esc(c.fechaCubicacion)}</div>
       <table><tr><th>Partida</th><th style="text-align:right">m² contrato</th><th style="text-align:right">Acum. anterior</th><th style="text-align:right">Este período</th><th style="text-align:right">Acumulado</th><th style="text-align:right">RD$/m²</th><th style="text-align:right">Monto</th></tr>
-      ${filasC.map(a => `<tr><td>${esc(a.areaNombre)}</td><td class="n">${formatNum(a.m2TotalArea)}</td><td class="n">${formatNum(a.m2AcumuladoAnterior)}</td><td class="n">${formatNum(a.m2EstePeriodo)}</td><td class="n">${formatNum(a.m2Acumulado)}</td><td class="n">${formatRD(a.precioM2)}</td><td class="n">${formatRD(a.subtotal)}</td></tr>`).join('')}
+      ${filasC.map(a => `<tr><td>${esc(nombreFila(a))}</td><td class="n">${formatNum(a.m2TotalArea)}</td><td class="n">${formatNum(a.m2AcumuladoAnterior)}</td><td class="n">${formatNum(a.m2EstePeriodo)}</td><td class="n">${formatNum(a.m2Acumulado)}</td><td class="n">${formatRD(a.precioM2)}</td><td class="n">${formatRD(a.subtotal)}</td></tr>`).join('')}
       <tr class="tot"><td colspan="6" style="text-align:right">Subtotal</td><td class="n">${formatRD(c.subtotalGeneral)}</td></tr>
       <tr><td colspan="6" style="text-align:right">ITBIS (${c.itbisPct || 18}%)</td><td class="n">${formatRD(c.itbisMonto)}</td></tr>
       <tr class="tot"><td colspan="6" style="text-align:right">Total con ITBIS</td><td class="n">${formatRD(tc)}</td></tr>
@@ -354,7 +359,7 @@ export default function CubicacionesProyecto({ proyecto, usuario, esAdmin, data,
                             const rest = r.m2TotalArea - r.m2AcumuladoAnterior;
                             return (
                               <tr key={r.areaId} className="border-t border-zinc-800/60">
-                                <td className={`py-1 pr-2 font-bold truncate max-w-[160px] ${r.ocNumero ? 'text-amber-300' : ''}`} title={r.areaNombre}>{r.areaNombre}{r.noFacturable && <div className="text-[9px] text-zinc-500 font-normal">no se cobra (precio 0)</div>}</td>
+                                <td className={`py-1 pr-2 font-bold max-w-[240px] ${r.ocNumero ? 'text-amber-300' : ''}`} title={r.areaNombre}>{r.areaNombre}{r.noFacturable && <div className="text-[9px] text-zinc-500 font-normal">no se cobra (precio 0)</div>}</td>
                                 <td className="py-1 px-1 text-right tabular-nums text-zinc-400">{formatNum(r.m2TotalArea)}</td>
                                 <td className="py-1 px-1 text-right tabular-nums text-zinc-500">{formatNum(r.m2AcumuladoAnterior)}</td>
                                 <td className="py-1 px-1 text-right tabular-nums text-green-400" title="m² ejecutado según el avance de la obra">{formatNum(r.m2EjecutadoObra || 0)}</td>
@@ -460,7 +465,7 @@ export default function CubicacionesProyecto({ proyecto, usuario, esAdmin, data,
                                 <thead><tr className="text-zinc-500 uppercase text-[9px] tracking-wider text-left"><th className="py-1 pr-2">Partida</th><th className="py-1 px-1 text-right">m² total</th><th className="py-1 px-1 text-right">ant.</th><th className="py-1 px-1 text-right">período</th><th className="py-1 px-1 text-right">acum.</th><th className="py-1 px-1 text-right">RD$/m²</th><th className="py-1 pl-1 text-right">Monto</th></tr></thead>
                                 <tbody>{(c.areasCubicadas || []).map((a, i) => (
                                   <tr key={i} className="border-t border-zinc-800/60">
-                                    <td className={`py-1 pr-2 font-bold ${a.ocNumero ? 'text-amber-300' : ''}`}>{a.areaNombre}</td>
+                                    <td className={`py-1 pr-2 font-bold ${a.ocNumero ? 'text-amber-300' : ''}`}>{nombreFila(a)}</td>
                                     <td className="py-1 px-1 text-right tabular-nums text-zinc-400">{formatNum(a.m2TotalArea)}</td>
                                     <td className="py-1 px-1 text-right tabular-nums text-zinc-500">{formatNum(a.m2AcumuladoAnterior)}</td>
                                     <td className="py-1 px-1 text-right tabular-nums">{formatNum(a.m2EstePeriodo)}</td>

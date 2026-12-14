@@ -4,6 +4,7 @@
 // Datos de Odoo (OC, pagos, factura, recepción) y tracking de la naviera los llena
 // ~/erp-agente/importaciones/sync_importaciones.py cada 15 min desde la Mac.
 // v8.101.0: «Lista para zarpar» = el suplidor ya despachó (factura comercial o aviso con salida estimada) y el buque no ha salido.
+// v8.112.0: dock receipt de Antillean (Miami) marca «En consolidador» en cargas de R.M. Lucas.
 // v8.111.0: R.M. Lucas — pasa por un consolidador en Miami (estado «En consolidador») y es a crédito
 //   (credito_dias): el saldo se alerta por vencimiento de la factura, no por la llegada.
 // Aquí solo se capturan a mano BL / contenedor / naviera / factura comercial / notas.
@@ -105,6 +106,7 @@ function Ficha({ imp, usuario, onCerrar, onGuardado, onCambio }) {
             <div className="flex justify-between"><span className="text-zinc-400">Pagado total</span><span className="tabular-nums">{usd(imp.pagado)}</span></div>
             <div className={`flex justify-between font-semibold ${imp.saldo > 0.01 ? 'text-amber-300' : 'text-green-400'}`}><span>Saldo</span><span className="tabular-nums">{usd(imp.saldo)}</span></div>
             <div className="flex justify-between"><span className="text-zinc-400">Vence</span><span>{fecha(imp.vence)}</span></div>
+            {imp.drConsolidador && <div className="flex justify-between"><span className="text-zinc-400">Consolidador</span><span>DR {imp.drConsolidador}{imp.fechaConsolidador ? ` · ${fecha(imp.fechaConsolidador)}` : ''}</span></div>}
             <div className="flex justify-between"><span className="text-zinc-400">Condición</span><span>{imp.creditoDias ? `Crédito ${imp.creditoDias} días${imp.vence ? '' : ' (vence al facturar)'}` : 'Saldar antes de la llegada'}</span></div>
             <div className="flex justify-between"><span className="text-zinc-400">Factura Odoo</span><span>{imp.facturaOdoo || '—'}</span></div>
             <div className="flex justify-between"><span className="text-zinc-400">Recepción</span><span>{imp.recepcionOdoo || '—'} {imp.recepcionEstado === 'done' ? '✓' : ''}</span></div>
@@ -194,7 +196,7 @@ export default function VistaImportaciones({ usuario, onVolver }) {
     const t = q.trim().toLowerCase();
     return items
       .filter(i => verRecibidas || abierta(i))
-      .filter(i => !t || [i.oc, i.proveedor, i.proforma, i.bl, i.contenedor, ...i.productos.map(p => p.producto)].join(' ').toLowerCase().includes(t))
+      .filter(i => !t || [i.oc, i.proveedor, i.proforma, i.bl, i.contenedor, i.drConsolidador, ...i.productos.map(p => p.producto)].join(' ').toLowerCase().includes(t))
       .map(i => ({ ...i, _alertas: alertas(i) }));
   }, [items, verRecibidas, q]);
 
@@ -213,7 +215,7 @@ export default function VistaImportaciones({ usuario, onVolver }) {
     { key: 'proveedor', label: 'Proveedor' },
     { key: 'estado', label: 'Estado', render: r => <Pill estado={r.estado} />, sortValue: r => ORDEN_ESTADO.indexOf(r.estado) },
     { key: 'productos', label: 'Productos', ordenable: false, render: r => <span className="text-zinc-300">{r.productos.map(p => `${p.cantidad} ${p.producto.replace(/^(INSUTECH|LUCAS)\s+/i, '').split(' - ')[0].trim()}`).join(' · ')}</span> },
-    { key: 'contenedor', label: 'Contenedor / BL', render: r => <span className="text-zinc-300">{r.contenedor || '—'}<br /><span className="text-zinc-500">{r.bl || ''}</span></span> },
+    { key: 'contenedor', label: 'Contenedor / BL', render: r => <span className="text-zinc-300">{r.contenedor || (r.drConsolidador ? `DR ${r.drConsolidador}` : '—')}<br /><span className="text-zinc-500">{r.bl || ''}</span></span> },
     { key: 'etd', label: 'Salida', render: r => fecha(r.etd) },
     { key: 'eta', label: 'Llegada', render: r => { const d = diasHasta(r.eta); return <span className="whitespace-nowrap"><b className="text-white">{fecha(r.eta)}</b>{d !== null && r.estado !== 'almacen' && <span className="text-zinc-500"> ({d >= 0 ? `${d}d` : `hace ${-d}d`})</span>}</span>; } },
     { key: 'tracking', label: 'Último evento', ordenable: false, render: r => <span className="text-zinc-400">{r.trackingUltimoEvento || '—'}</span> },

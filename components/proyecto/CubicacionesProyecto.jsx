@@ -12,6 +12,7 @@ import { membreteHTML, MEMBRETE_CSS } from '../../lib/membrete';
 import * as db from '../../lib/db';
 import { formatRD, formatNum } from '../../lib/helpers/formato';
 import { calcAvanceArea } from '../../lib/helpers/calculos';
+import { refsDeObra } from '../../lib/helpers/refsObra';
 
 export default function CubicacionesProyecto({ proyecto, usuario, esAdmin, data, onCerrar, onRecargar }) {
   const [loading, setLoading] = useState(true);
@@ -20,6 +21,42 @@ export default function CubicacionesProyecto({ proyecto, usuario, esAdmin, data,
   const [nueva, setNueva] = useState(false);
   const [abiertaId, setAbiertaId] = useState(null); // v8.114.0: cubicación del histórico abierta
   const [ocs, setOcs] = useState([]);
+  // v8.115.0: facturas y cobros de la cotización en Odoo (solo lectura)
+  const [odoo, setOdoo] = useState(null); // { facturas, pagos } | { error }
+  const refsOdoo = useMemo(() => refsDeObra(proyecto), [proyecto.referenciaOdoo, proyecto.subCotizaciones]);
+  useEffect(() => {
+    if (!refsOdoo.length) { setOdoo({ facturas: [], pagos: [] }); return; }
+    let vivo = true;
+    Promise.all(refsOdoo.map(r => fetch(`/api/odoo/pagos-cotizacion?ref=${encodeURIComponent(r)}`).then(x => x.json())))
+      .then(rs => {
+        if (!vivo) return;
+        const err = rs.find(r => r?.error);
+        if (err && rs.every(r => r?.error)) { setOdoo({ error: err.error }); return; }
+        const uniq = (arr) => [...new Map(arr.map(o => [o.id, o])).values()];
+        setOdoo({ sueltos: uniq(rs.flatMap(r => r.sueltos || [])), facturas: uniq(rs.flatMap(r => r.facturas || [])), pagos: uniq(rs.flatMap(r => r.pagos || [])).sort((a, b) => String(a.fecha).localeCompare(String(b.fecha))) });
+      })
+      .catch(e => vivo && setOdoo({ error: e?.message || 'Odoo no respondió' }));
+    return () => { vivo = false; };
+  }, [refsOdoo.join(',')]);
+  const pagosDeFactura = (facId) => (odoo?.pagos || []).filter(p => (p.facturaIds || []).includes(facId));
+  // v8.115.0: pagos amarrados directo a la cubicación (muchas no se facturan)
+  const pagosAmarrados = useMemo(() => new Set(cubs.flatMap(c => (c.pagosOdoo || []).map(p => p.id))), [cubs]);
+  const amarrarPago = async (c, pagoId) => {
+    const p = [...(odoo?.pagos || []), ...(odoo?.sueltos || [])].find(x => String(x.id) === String(pagoId));
+    if (!p) return;
+    const pagosOdoo = [...(c.pagosOdoo || []), { id: p.id, numero: p.numero, fecha: p.fecha, monto: p.monto, ref: p.ref || '' }];
+    try { await db.actualizarCubicacion(c.id, { pagosOdoo }); await recargar(); } catch (e) { alert('Error: ' + (e?.message || e)); }
+  };
+  const quitarPago = async (c, pagoId) => {
+    try { await db.actualizarCubicacion(c.id, { pagosOdoo: (c.pagosOdoo || []).filter(p => p.id !== pagoId) }); await recargar(); } catch (e) { alert('Error: ' + (e?.message || e)); }
+  };
+  const amarrarFactura = async (c, facId) => {
+    const f = (odoo?.facturas || []).find(x => String(x.id) === String(facId));
+    try {
+      await db.actualizarCubicacion(c.id, { facturaOdooId: f ? f.id : null, facturaOdooNumero: f ? f.numero : null, fechaFactura: f ? f.fecha : null });
+      await recargar();
+    } catch (e) { alert('Error: ' + (e?.message || e)); }
+  };
 
   // Config
   const [cfg, setCfg] = useState({
@@ -221,6 +258,10 @@ export default function CubicacionesProyecto({ proyecto, usuario, esAdmin, data,
       ${Number(c.retencionMonto) ? `<tr><td colspan="6" style="text-align:right">Retención (${c.retencionPct || 0}%)</td><td class="n">– ${formatRD(c.retencionMonto)}</td></tr>` : ''}
       ${Number(c.amortizacionMonto) ? `<tr><td colspan="6" style="text-align:right">Amortización del anticipo</td><td class="n">– ${formatRD(c.amortizacionMonto)}</td></tr>` : ''}
       <tr class="tot"><td colspan="6" style="text-align:right">Neto a pagar</td><td class="n">${formatRD(c.total)}</td></tr></table>
+      ${(() => { const fac = (odoo?.facturas || []).find(f => String(f.id) === String(c.facturaOdooId)); const pf = fac ? pagosDeFactura(fac.id) : [];
+        const ps = [...(c.pagosOdoo || []), ...pf.filter(p => !(c.pagosOdoo || []).some(d => d.id === p.id))];
+        const facTxt = fac ? `<b>Factura:</b> ${esc(fac.numero)}${fac.ncf ? ' · NCF ' + esc(fac.ncf) : ''} · ${esc(fac.fecha)}<br>` : '';
+        return (fac || ps.length) ? `<div style="margin-top:10px">${facTxt}${ps.length ? '<b>Pagos recibidos:</b> ' + ps.map(p => formatRD(p.monto) + ' el ' + esc(p.fecha)).join(', ') : ''}</div>` : ''; })()}
       <div class="firmas"><div>Por ${proyecto.empresaEjecutora === 'prouco' ? 'Prouco Group Dominicana, SRL' : 'LH Super Techos, SRL'}</div><div>Aprobado por el cliente<br>Nombre, firma y fecha</div></div>
       <script>window.onload = function(){ setTimeout(function(){ window.print(); }, 300); }<\/script></body></html>`);
     w.document.close();
@@ -332,6 +373,27 @@ export default function CubicacionesProyecto({ proyecto, usuario, esAdmin, data,
                   </div>
                 )}
 
+                {/* v8.115.0: cobros de Odoo */}
+                <div className="bg-zinc-900 border border-zinc-800 rounded-card p-2.5 text-xs">
+                  <div className="text-[10px] uppercase tracking-widest text-zinc-500 font-bold mb-1.5">Pagos recibidos (Odoo){refsOdoo.length ? ` · ${refsOdoo.join(', ')}` : ''}</div>
+                  {!odoo ? <div className="text-zinc-500 flex items-center gap-1"><Loader2 className="w-3 h-3 animate-spin" /> Consultando Odoo…</div>
+                    : odoo.error ? <div className="text-amber-400">No se pudo leer Odoo: {odoo.error}</div>
+                    : odoo.pagos.length === 0 ? <div className="text-zinc-600">Sin pagos en Odoo que nombren esta cotización.{(odoo.sueltos || []).length ? ` Hay ${odoo.sueltos.length} cobro(s) del cliente sin referencia que se pueden amarrar a una cubicación.` : ''}</div>
+                    : <>
+                      {odoo.pagos.map(p => {
+                        const facs = (odoo.facturas || []).filter(f => (p.facturaIds || []).includes(f.id)).map(f => f.numero);
+                        return (
+                          <div key={p.id} className="flex items-center justify-between gap-2 py-0.5 border-t border-zinc-800/60 first:border-0">
+                            <span className="text-zinc-300"><b className="tabular-nums">{p.fecha}</b> · {p.numero}{facs.length ? <span className="text-zinc-500"> → {facs.join(', ')}</span> : <span className="text-blue-300"> · anticipo</span>}{p.ref ? <span className="text-zinc-600"> · {p.ref}</span> : ''}</span>
+                            <span className="font-bold text-green-300 tabular-nums whitespace-nowrap">{p.moneda && p.moneda !== 'DOP' ? p.moneda + ' ' : ''}{formatRD(p.monto)}</span>
+                          </div>
+                        );
+                      })}
+                      {(odoo.sueltos || []).length > 0 && <div className="text-[10px] text-zinc-500 pt-1">+ {odoo.sueltos.length} cobro(s) del cliente sin factura ni cotización en la referencia: se pueden amarrar a una cubicación.</div>}
+                      <div className="flex justify-between pt-1 mt-1 border-t border-zinc-700 font-black"><span>Total cobrado (de esta cotización)</span><span className="text-green-300 tabular-nums">{formatRD(odoo.pagos.reduce((a, p) => a + p.monto, 0))}</span></div>
+                    </>}
+                </div>
+
                 {/* Histórico */}
                 <div>
                   <div className="text-[10px] uppercase tracking-widest text-zinc-500 font-bold mb-2">Histórico ({cubs.length})</div>
@@ -349,6 +411,38 @@ export default function CubicacionesProyecto({ proyecto, usuario, esAdmin, data,
                               {esAdmin && <button onClick={() => borrar(c.id)} className="text-zinc-500 hover:text-red-400"><Trash2 className="w-3.5 h-3.5" /></button>}</div>
                           </div>
                           <div className="text-[10px] text-zinc-500 mt-0.5">Subtotal {formatRD(c.subtotalGeneral)} · ITBIS {formatRD(c.itbisMonto)} · retención {formatRD(c.retencionMonto)} · amortización {formatRD(c.amortizacionMonto)} · {(c.areasCubicadas || []).reduce((a, x) => a + (Number(x.m2EstePeriodo) || 0), 0).toFixed(2)} m²</div>
+                          {(() => {
+                            const fac = (odoo?.facturas || []).find(f => String(f.id) === String(c.facturaOdooId)) || (odoo?.facturas || []).find(f => f.numero === c.facturaOdooNumero);
+                            const pagosFac = fac ? pagosDeFactura(fac.id) : [];
+                            const directos = c.pagosOdoo || [];
+                            const todos = [...directos, ...pagosFac.filter(p => !directos.some(d => d.id === p.id))];
+                            const cobrado = todos.reduce((a, p) => a + (Number(p.monto) || 0), 0);
+                            const libres = odoo && !odoo.error ? [...(odoo.pagos || []), ...(odoo.sueltos || [])].filter(p => !pagosAmarrados.has(p.id) && !pagosFac.some(x => x.id === p.id)) : [];
+                            return (
+                              <div className="mt-1 space-y-0.5 text-[10px]">
+                                {todos.map(p => (
+                                  <div key={p.id} className="flex items-center gap-1.5 text-green-400 font-bold">
+                                    ✓ Pagado {formatRD(p.monto)} el {p.fecha} <span className="text-zinc-500 font-normal">{p.numero}{p.ref ? ` · ${p.ref}` : ''}</span>
+                                    {esAdmin && directos.some(d => d.id === p.id) && <button onClick={() => quitarPago(c, p.id)} className="text-zinc-600 hover:text-red-400"><X className="w-3 h-3" /></button>}
+                                  </div>
+                                ))}
+                                {todos.length > 0 && cobrado < Number(c.total) - 1 && <div className="text-amber-400 font-bold">Falta por cobrar {formatRD(Number(c.total) - cobrado)}</div>}
+                                {todos.length === 0 && <div className="text-amber-400 font-bold">Sin pago amarrado</div>}
+                                {esAdmin && odoo && !odoo.error && (
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <select value="" onChange={e => e.target.value && amarrarPago(c, e.target.value)} className="bg-zinc-950 border border-zinc-800 rounded px-1 py-0.5 text-zinc-300 max-w-[260px]">
+                                      <option value="">+ Amarrar pago de Odoo…</option>
+                                      {libres.map(p => <option key={p.id} value={p.id}>{p.fecha} · {formatRD(p.monto)} · {p.numero}{p.suelto ? ' (cliente, sin ref.)' : ''}{p.ref ? ' · ' + String(p.ref).slice(0, 40) : ''}</option>)}
+                                    </select>
+                                    <select value={fac?.id || ''} onChange={e => amarrarFactura(c, e.target.value)} className="bg-zinc-950 border border-zinc-800 rounded px-1 py-0.5 text-zinc-400">
+                                      <option value="">Factura: no se facturó</option>
+                                      {(odoo.facturas || []).filter(f => !f.notaCredito).map(f => <option key={f.id} value={f.id}>{f.numero} · {f.fecha} · {formatRD(f.total)}</option>)}
+                                    </select>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
                           {ab && (
                             <div className="overflow-x-auto mt-2">
                               <table className="w-full text-[11px]">

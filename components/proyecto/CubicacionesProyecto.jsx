@@ -52,12 +52,15 @@ export default function CubicacionesProyecto({ proyecto, usuario, esAdmin, data,
   useEffect(() => { recargar(); /* eslint-disable-next-line */ }, [proyecto.id]);
 
   // Acumulados de cubicaciones previas.
+  // v8.114.0: al editar una cubicación, solo cuentan las ANTERIORES a ella
+  const [editando, setEditando] = useState(null); // cubicación que se está modificando
+  const cubsPrevias = useMemo(() => editando ? cubs.filter(c => Number(c.numero) < Number(editando.numero)) : cubs, [cubs, editando]);
   const m2AcumPorArea = useMemo(() => {
     const m = {};
-    for (const c of cubs) for (const a of (c.areasCubicadas || [])) m[a.areaId] = (m[a.areaId] || 0) + (Number(a.m2EstePeriodo) || 0);
+    for (const c of cubsPrevias) for (const a of (c.areasCubicadas || [])) m[a.areaId] = (m[a.areaId] || 0) + (Number(a.m2EstePeriodo) || 0);
     return m;
-  }, [cubs]);
-  const amortizadoAcum = useMemo(() => cubs.reduce((a, c) => a + (Number(c.amortizacionMonto) || 0), 0), [cubs]);
+  }, [cubsPrevias]);
+  const amortizadoAcum = useMemo(() => cubsPrevias.reduce((a, c) => a + (Number(c.amortizacionMonto) || 0), 0), [cubsPrevias]);
   const retencionAcum = useMemo(() => cubs.reduce((a, c) => a + (Number(c.retencionMonto) || 0), 0), [cubs]);
   const facturadoAcum = useMemo(() => cubs.reduce((a, c) => a + (Number(c.subtotalGeneral) || 0), 0), [cubs]);
 
@@ -115,9 +118,34 @@ export default function CubicacionesProyecto({ proyecto, usuario, esAdmin, data,
     return out;
   };
   const iniciarNueva = () => {
+    setEditando(null);
+    setFecha(new Date().toISOString().split('T')[0]);
     setFilas(filasBase());
     setNueva(true);
   };
+  // v8.114.0: abrir una cubicación guardada para modificarla (m², precios, fecha).
+  // Los acumulados se recalculan contra las cubicaciones anteriores (efecto abajo).
+  const editarCubicacion = (c) => {
+    if (c.facturaOdooNumero && !confirm(`Esta cubicación ya tiene la factura ${c.facturaOdooNumero}. Si la cambias, hay que corregir la factura en Odoo. ¿Seguir?`)) return;
+    setEditando(c);
+    setFecha(c.fechaCubicacion || new Date().toISOString().split('T')[0]);
+    setNueva(true);
+  };
+  useEffect(() => {
+    if (!editando) return;
+    // Renglones guardados primero (con su m² y precio), luego los que falten (ej. una OC aprobada después)
+    const base = filasBase();
+    const guardadas = (editando.areasCubicadas || []).map(a => {
+      const b = base.find(x => x.areaId === a.areaId) || {};
+      return { ...b, areaId: a.areaId, areaNombre: a.areaNombre, m2TotalArea: b.m2TotalArea ?? a.m2TotalArea,
+        m2AcumuladoAnterior: m2AcumPorArea[a.areaId] || 0, m2EjecutadoObra: b.m2EjecutadoObra ?? 0,
+        m2EstePeriodo: a.m2EstePeriodo, precioM2: a.precioM2, ...(a.ocNumero ? { ocNumero: a.ocNumero } : {}) };
+    });
+    const extra = base.filter(b => !guardadas.some(g => g.areaId === b.areaId)).map(b => ({ ...b, m2EstePeriodo: '' }));
+    setFilas([...guardadas, ...extra]);
+    // eslint-disable-next-line
+  }, [editando?.id, m2AcumPorArea]);
+  const cancelarForm = () => { setNueva(false); setEditando(null); };
   const setFila = (i, campo, val) => setFilas(prev => prev.map((f, idx) => idx === i ? { ...f, [campo]: val } : f));
 
   // Cálculo en vivo. Modelo Super Techos: subtotal → +ITBIS 18% → total con ITBIS;
@@ -158,14 +186,12 @@ export default function CubicacionesProyecto({ proyecto, usuario, esAdmin, data,
     if (calc.subtotalGeneral <= 0) { alert('Ingresa el m² ejecutado de al menos un área.'); return; }
     setGuardando(true);
     try {
-      await db.crearCubicacion({
-        proyectoId: proyecto.id, fechaCubicacion: fecha,
-        areasCubicadas: calc.rows.map(r => ({ areaId: r.areaId, areaNombre: r.areaNombre, m2TotalArea: r.m2TotalArea, m2AcumuladoAnterior: r.m2AcumuladoAnterior, m2EstePeriodo: r.m2EstePeriodo, m2Acumulado: r.m2Acumulado, precioM2: r.precioM2, subtotal: r.subtotal, ...(r.ocNumero ? { ocNumero: r.ocNumero } : {}) })),
-        subtotalGeneral: calc.subtotalGeneral, retencionPct: Number(cfg.retencionPct) || 0, retencionMonto: calc.retencionMonto,
-        amortizacionMonto: calc.amortizacionMonto, itbisPct: ITBIS_PCT, itbisMonto: calc.itbisMonto, total: calc.total,
-        creadoPorId: usuario?.id, creadoPorNombre: usuario?.nombre,
-      });
-      setNueva(false); await recargar();
+      const areasCubicadas = calc.rows.map(r => ({ areaId: r.areaId, areaNombre: r.areaNombre, m2TotalArea: r.m2TotalArea, m2AcumuladoAnterior: r.m2AcumuladoAnterior, m2EstePeriodo: r.m2EstePeriodo, m2Acumulado: r.m2Acumulado, precioM2: r.precioM2, subtotal: r.subtotal, ...(r.ocNumero ? { ocNumero: r.ocNumero } : {}) }));
+      const montos = { subtotalGeneral: calc.subtotalGeneral, retencionPct: Number(cfg.retencionPct) || 0, retencionMonto: calc.retencionMonto,
+        amortizacionMonto: calc.amortizacionMonto, itbisPct: ITBIS_PCT, itbisMonto: calc.itbisMonto, total: calc.total };
+      if (editando) await db.actualizarCubicacion(editando.id, { fechaCubicacion: fecha, areasCubicadas, ...montos });
+      else await db.crearCubicacion({ proyectoId: proyecto.id, fechaCubicacion: fecha, areasCubicadas, ...montos, creadoPorId: usuario?.id, creadoPorNombre: usuario?.nombre });
+      setNueva(false); setEditando(null); await recargar();
     } catch (e) { alert('Error: ' + (e.message || e)); }
     setGuardando(false);
   };
@@ -263,7 +289,7 @@ export default function CubicacionesProyecto({ proyecto, usuario, esAdmin, data,
                 ) : (
                   <div className="bg-zinc-900 border border-zinc-800 rounded-card p-3 space-y-2">
                     <div className="flex items-center justify-between">
-                      <div className="text-[10px] uppercase tracking-widest text-red-400 font-bold">Cubicación #{cubs.length + 1}</div>
+                      <div className="text-[10px] uppercase tracking-widest text-red-400 font-bold">{editando ? `Modificando cubicación #${editando.numero}` : `Cubicación #${cubs.length + 1}`}</div>
                       <input type="date" value={fecha} onChange={e => setFecha(e.target.value)} className="bg-zinc-950 border border-zinc-800 rounded-card px-2 py-1 text-xs text-white" />
                     </div>
                     <div className="overflow-x-auto">
@@ -300,8 +326,8 @@ export default function CubicacionesProyecto({ proyecto, usuario, esAdmin, data,
                       <div className="border-t border-zinc-800 mt-1 pt-1"><Row k="NETO A PAGAR" v={formatRD(calc.total)} cls="text-green-300 font-black" /></div>
                     </div>
                     <div className="flex gap-2">
-                      <button onClick={() => setNueva(false)} className="px-3 bg-zinc-800 text-zinc-400 text-[10px] font-bold uppercase py-2 rounded-card">Cancelar</button>
-                      <button onClick={guardarCubicacion} disabled={guardando} className="flex-1 bg-red-600 hover:bg-red-700 disabled:bg-zinc-800 text-white text-[10px] font-black uppercase py-2 rounded-card flex items-center justify-center gap-1">{guardando ? <Loader2 className="w-3 h-3 animate-spin" /> : <Save className="w-3 h-3" />} Guardar cubicación</button>
+                      <button onClick={cancelarForm} className="px-3 bg-zinc-800 text-zinc-400 text-[10px] font-bold uppercase py-2 rounded-card">Cancelar</button>
+                      <button onClick={guardarCubicacion} disabled={guardando} className="flex-1 bg-red-600 hover:bg-red-700 disabled:bg-zinc-800 text-white text-[10px] font-black uppercase py-2 rounded-card flex items-center justify-center gap-1">{guardando ? <Loader2 className="w-3 h-3 animate-spin" /> : <Save className="w-3 h-3" />} {editando ? 'Guardar cambios' : 'Guardar cubicación'}</button>
                     </div>
                   </div>
                 )}
@@ -318,6 +344,7 @@ export default function CubicacionesProyecto({ proyecto, usuario, esAdmin, data,
                           <div className="flex items-center justify-between gap-2">
                             <button onClick={() => setAbiertaId(ab ? null : c.id)} className="font-bold flex items-center gap-1 text-left">{ab ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}#{c.numero} · {c.fechaCubicacion}{c.facturaOdooNumero ? <span className="text-[10px] text-zinc-500 ml-2">Fact. {c.facturaOdooNumero}</span> : ''}</button>
                             <div className="flex items-center gap-2"><span className="font-black text-green-300">{formatRD(c.total)}</span>
+                              {esAdmin && <button onClick={() => editarCubicacion(c)} title="Modificar" className="text-zinc-500 hover:text-white text-[10px] font-bold uppercase">Modificar</button>}
                               <button onClick={() => imprimirCubicacion(c)} title="Imprimir PDF" className="text-zinc-500 hover:text-white"><Printer className="w-3.5 h-3.5" /></button>
                               {esAdmin && <button onClick={() => borrar(c.id)} className="text-zinc-500 hover:text-red-400"><Trash2 className="w-3.5 h-3.5" /></button>}</div>
                           </div>

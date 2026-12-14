@@ -9,7 +9,8 @@
 // la cotización en Odoo. Nada de volumen extra sin papel.
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Loader2, Plus, X, Trash2, FileText, Send, CheckCircle2, Hammer, Printer } from 'lucide-react';
+import { Loader2, Plus, X, Trash2, FileText, Send, CheckCircle2, Hammer, Printer, FolderOpen, Paperclip } from 'lucide-react';
+import { comprimirImagenABlob } from '../../lib/imports';
 import { membreteHTML, MEMBRETE_CSS } from '../../lib/membrete';
 import * as db from '../../lib/db';
 import { formatRD, formatFechaCorta } from '../../lib/helpers/formato';
@@ -39,6 +40,8 @@ export default function TabCambios({ usuario, proyecto, data, esAdmin, onRecarga
   const [modalEnvio, setModalEnvio] = useState(null);   // { oc, correo }
   const [modalAprobo, setModalAprobo] = useState(null); // { oc, nombre, via, nota }
   const [procesando, setProcesando] = useState(null);
+  const [abierta, setAbierta] = useState(null);   // v8.113.0: OC abierta para ver/editar (copia)
+  const [subiendo, setSubiendo] = useState(false);
 
   const recargar = async () => {
     setLoading(true);
@@ -139,11 +142,71 @@ export default function TabCambios({ usuario, proyecto, data, esAdmin, onRecarga
       ${membreteHTML(proyecto.company || proyecto.empresaEjecutora)}
       <div class="fecha">Santo Domingo, ${fechaTxt}</div>
       ${htmlOC(oc).replace('respondiendo este correo', 'firmando este documento').replace('respondiendo este correo', 'firmando este documento')}
+      ${oc.notas ? `<div style="margin-top:14px;font-size:13px"><b>Notas:</b><div style="white-space:pre-wrap;margin-top:4px">${String(oc.notas).replace(/&/g,'&amp;').replace(/</g,'&lt;')}</div></div>` : ''}
       ${oc.aprobadaPorCliente ? `<div class="estado">Aprobada por: ${oc.aprobadaPorCliente} (${oc.aprobadaVia || ''})</div>` : ''}
       <div class="firmas"><div>Por LH Super Techos, SRL</div><div>Aprobado por el cliente<br>Nombre, firma y fecha</div></div>
       <script>window.onload = function(){ setTimeout(function(){ window.print(); }, 300); }<\/script>
     </body></html>`);
     w.document.close();
+  };
+
+  // v8.113.0: abrir la OC ya hecha — editar (líneas solo en borrador), notas y adjuntos
+  const abrir = (oc) => setAbierta({ ...oc, lineas: (oc.lineas || []).map(l => ({ ...l })), adjuntos: [...(oc.adjuntos || [])] });
+  const setLineaAb = (i, campo, v) => {
+    const ls = abierta.lineas.map((l, n) => {
+      if (n !== i) return l;
+      const next = { ...l, [campo]: v };
+      if (campo === 'areaId' && v) {
+        const a = areas.find(x => x.id === v);
+        next.nombreArea = a?.nombre || '';
+        next.sistemaId = a?.sistemaId || null;
+        if (!next.precioM2) next.precioM2 = precioDeArea(v);
+      }
+      next.monto = (Number(next.m2) || 0) * (Number(next.precioM2) || 0);
+      return next;
+    });
+    setAbierta({ ...abierta, lineas: ls });
+  };
+  const guardarAbierta = async () => {
+    const oc = abierta;
+    const campos = { notas: oc.notas || '', adjuntos: oc.adjuntos || [] };
+    if (oc.estado === 'borrador') {
+      const lineas = oc.lineas
+        .filter(l => { const m = Number(l.m2) || 0; return (m > 0 && (l.areaId || (l.nombreArea || '').trim())) || (m < 0 && l.areaId); })
+        .map(l => ({ ...l, nombreArea: l.areaId ? (areas.find(a => a.id === l.areaId)?.nombre || l.nombreArea) : String(l.nombreArea || '').trim(),
+          m2: Number(l.m2), precioM2: Number(l.precioM2) || 0, monto: (Number(l.m2) || 0) * (Number(l.precioM2) || 0) }));
+      if (!lineas.length) { alert('La orden necesita al menos una línea con área y m².'); return; }
+      Object.assign(campos, { tipo: oc.tipo, motivo: oc.motivo || '', lineas, montoTotal: lineas.reduce((x, l) => x + l.monto, 0) });
+    }
+    setProcesando(oc.id);
+    try { await db.actualizarOrdenCambio(oc.id, campos); setAbierta(null); await recargar(); }
+    catch (e) { alert('Error guardando: ' + (e?.message || e)); }
+    setProcesando(null);
+  };
+  const subirAdjuntos = async (files) => {
+    if (!files?.length) return;
+    setSubiendo(true);
+    try {
+      const nuevos = [];
+      for (const f of files) {
+        // Fotos comprimidas antes de subir; PDFs y otros tal cual
+        const esImg = /^image\//.test(f.type) && !/gif|svg/.test(f.type);
+        const blob = esImg ? await comprimirImagenABlob(f, 1600, 0.7) : f;
+        const nombre = esImg ? f.name.replace(/\.[^.]+$/, '') + '.jpg' : f.name;
+        nuevos.push(await db.subirAdjuntoOrdenCambio(blob, abierta.id, nombre));
+      }
+      const adjuntos = [...(abierta.adjuntos || []), ...nuevos];
+      await db.actualizarOrdenCambio(abierta.id, { adjuntos }); // se guardan de una vez
+      setAbierta(a => ({ ...a, adjuntos }));
+      await recargar();
+    } catch (e) { alert('Error subiendo: ' + (e?.message || e)); }
+    setSubiendo(false);
+  };
+  const quitarAdjunto = async (i) => {
+    if (!confirm('¿Quitar este archivo de la orden?')) return;
+    const adjuntos = abierta.adjuntos.filter((_, n) => n !== i);
+    try { await db.actualizarOrdenCambio(abierta.id, { adjuntos }); setAbierta({ ...abierta, adjuntos }); await recargar(); }
+    catch (e) { alert('Error: ' + (e?.message || e)); }
   };
 
   const enviarCorreo = async () => {
@@ -305,10 +368,13 @@ export default function TabCambios({ usuario, proyecto, data, esAdmin, onRecarga
                 <div key={i} className="text-xs text-zinc-300">• {l.nombreArea}: <b>+{l.m2} m²</b> @ {formatRD(l.precioM2)}/m² = {formatRD(l.monto)}</div>
               ))}
             </div>
+            {oc.notas && <div className="text-[11px] text-zinc-400 whitespace-pre-wrap">🗒 {oc.notas}</div>}
+            {(oc.adjuntos || []).length > 0 && <div className="flex gap-2 flex-wrap text-[10px]">{oc.adjuntos.map((f, i) => <a key={i} href={f.url} target="_blank" rel="noreferrer" className="text-blue-400 hover:underline flex items-center gap-0.5"><Paperclip className="w-3 h-3" />{f.nombre}</a>)}</div>}
             {oc.enviadaA && <div className="text-[10px] text-zinc-500">📤 Enviada a: {oc.enviadaA} · {formatFechaCorta((oc.enviadaAt || '').slice(0, 10))}</div>}
             {oc.aprobadaPorCliente && <div className="text-[10px] text-purple-400">✓ Aprobó: {oc.aprobadaPorCliente} ({oc.aprobadaVia}){oc.aprobadaNota ? ` — ${oc.aprobadaNota}` : ''}</div>}
 
             <div className="flex gap-1.5 flex-wrap pt-1">
+              <button onClick={() => abrir(oc)} className="border border-zinc-700 hover:border-blue-500 text-zinc-300 text-[10px] font-black uppercase px-3 py-2 rounded-card flex items-center gap-1"><FolderOpen className="w-3 h-3" /> Abrir{oc.estado === 'borrador' ? ' / editar' : ''}</button>
               <button onClick={() => imprimirPDF(oc)} className="border border-zinc-700 hover:border-red-500 text-zinc-300 text-[10px] font-black uppercase px-3 py-2 rounded-card flex items-center gap-1"><Printer className="w-3 h-3" /> Imprimir PDF</button>
               {oc.estado === 'borrador' && (<>
                 <button onClick={() => setModalEnvio({ oc, correo: contactoEmailSugerido() })} className="bg-blue-600 hover:bg-blue-500 text-white text-[10px] font-black uppercase px-3 py-2 rounded-card flex items-center gap-1"><Send className="w-3 h-3" /> Enviar por correo</button>
@@ -361,6 +427,70 @@ export default function TabCambios({ usuario, proyecto, data, esAdmin, onRecarga
             <div className="flex gap-2">
               <button onClick={registrarAprobacion} className="flex-1 bg-purple-600 hover:bg-purple-500 text-white text-xs font-black uppercase py-2.5 rounded-card">Registrar aprobación</button>
               <button onClick={() => setModalAprobo(null)} className="text-xs text-zinc-400 uppercase font-bold px-3">Cancelar</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* v8.113.0: Modal: abrir / editar la orden */}
+      {abierta && (
+        <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4" onClick={() => setAbierta(null)}>
+          <div className="bg-zinc-900 border-2 border-zinc-600 rounded-card p-4 w-full max-w-2xl max-h-[90vh] overflow-y-auto space-y-3" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center justify-between">
+              <div className="text-sm font-black">OC-{abierta.numero} <span className={`ml-1 text-[10px] font-bold px-1.5 py-0.5 rounded-card ${(ESTADOS_OC[abierta.estado] || ESTADOS_OC.borrador).color}`}>{(ESTADOS_OC[abierta.estado] || ESTADOS_OC.borrador).label}</span></div>
+              <button onClick={() => setAbierta(null)} className="text-zinc-500 hover:text-white"><X className="w-4 h-4" /></button>
+            </div>
+            {abierta.estado === 'borrador' ? (<>
+              <div className="flex gap-1.5 flex-wrap">
+                <select value={abierta.tipo} onChange={e => setAbierta({ ...abierta, tipo: e.target.value })} className="bg-zinc-950 border border-zinc-700 rounded-card px-2 py-2 text-sm">
+                  {Object.entries(TIPOS).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                </select>
+                <input value={abierta.motivo} onChange={e => setAbierta({ ...abierta, motivo: e.target.value })} placeholder="Motivo" className="flex-1 bg-zinc-950 border border-zinc-700 rounded-card px-2 py-2 text-sm min-w-[180px]" />
+              </div>
+              {abierta.lineas.map((l, i) => (
+                <div key={i} className="flex gap-1.5 items-center flex-wrap">
+                  <select value={l.areaId || ''} onChange={e => setLineaAb(i, 'areaId', e.target.value)} className="bg-zinc-950 border border-zinc-700 rounded-card px-2 py-2 text-xs min-w-[130px]">
+                    <option value="">➕ Área nueva…</option>
+                    {areas.map(a => <option key={a.id} value={a.id}>{a.nombre} ({a.m2} m²)</option>)}
+                  </select>
+                  {!l.areaId && <input value={l.nombreArea || ''} onChange={e => setLineaAb(i, 'nombreArea', e.target.value)} placeholder="Nombre del área nueva" className="flex-1 bg-zinc-950 border border-zinc-700 rounded-card px-2 py-2 text-xs min-w-[120px]" />}
+                  <input type="number" value={l.m2} onChange={e => setLineaAb(i, 'm2', e.target.value)} placeholder="m²" className="w-20 bg-zinc-950 border border-zinc-700 rounded-card px-2 py-2 text-xs" />
+                  <input type="number" value={l.precioM2} onChange={e => setLineaAb(i, 'precioM2', e.target.value)} placeholder="RD$/m²" className="w-24 bg-zinc-950 border border-zinc-700 rounded-card px-2 py-2 text-xs" />
+                  <span className="text-xs text-green-400 font-bold min-w-[6rem] whitespace-nowrap tabular-nums text-right">{formatRD((Number(l.m2) || 0) * (Number(l.precioM2) || 0))}</span>
+                  {abierta.lineas.length > 1 && <button onClick={() => setAbierta({ ...abierta, lineas: abierta.lineas.filter((_, n) => n !== i) })} className="text-zinc-600 hover:text-red-400"><Trash2 className="w-3.5 h-3.5" /></button>}
+                </div>
+              ))}
+              <div className="flex items-center justify-between">
+                <button onClick={() => setAbierta({ ...abierta, lineas: [...abierta.lineas, lineaVacia()] })} className="text-xs text-blue-400 font-bold">+ Otra línea</button>
+                <div className="text-sm font-black text-green-400">Total: {formatRD(abierta.lineas.reduce((x, l) => x + (Number(l.m2) || 0) * (Number(l.precioM2) || 0), 0))}</div>
+              </div>
+            </>) : (<>
+              <div className="text-[11px] text-zinc-500">{TIPOS[abierta.tipo] || abierta.tipo}{abierta.motivo ? ` · ${abierta.motivo}` : ''} — las líneas no se editan porque ya se le envió al cliente.</div>
+              {abierta.lineas.map((l, i) => <div key={i} className="text-xs text-zinc-300">• {l.nombreArea}: <b>{l.m2} m²</b> @ {formatRD(l.precioM2)}/m² = {formatRD(l.monto)}</div>)}
+              <div className="text-sm font-black text-green-400 text-right">Total: {formatRD(abierta.montoTotal)}</div>
+            </>)}
+            <div>
+              <div className="text-[10px] uppercase tracking-wider font-bold text-zinc-500 mb-1">Notas (salen en el PDF)</div>
+              <textarea value={abierta.notas || ''} onChange={e => setAbierta({ ...abierta, notas: e.target.value })} rows={4} placeholder="Condiciones, aclaraciones, acuerdos con el cliente…" className="w-full bg-zinc-950 border border-zinc-700 rounded-card px-2 py-2 text-sm" />
+            </div>
+            <div>
+              <div className="text-[10px] uppercase tracking-wider font-bold text-zinc-500 mb-1">Archivos</div>
+              {(abierta.adjuntos || []).length === 0 && <div className="text-[11px] text-zinc-600">Sin archivos. Sube la OC firmada, fotos o planos.</div>}
+              {(abierta.adjuntos || []).map((f, i) => (
+                <div key={i} className="flex items-center justify-between gap-2 text-xs py-0.5">
+                  <a href={f.url} target="_blank" rel="noreferrer" className="text-blue-400 hover:underline flex items-center gap-1 truncate"><Paperclip className="w-3 h-3 shrink-0" />{f.nombre}</a>
+                  <button onClick={() => quitarAdjunto(i)} className="text-zinc-600 hover:text-red-400"><X className="w-3.5 h-3.5" /></button>
+                </div>
+              ))}
+              <label className="mt-1 inline-flex items-center gap-1 border border-zinc-700 hover:border-blue-500 text-zinc-300 text-[10px] font-black uppercase px-3 py-2 rounded-card cursor-pointer">
+                {subiendo ? <Loader2 className="w-3 h-3 animate-spin" /> : <Paperclip className="w-3 h-3" />} {subiendo ? 'Subiendo…' : 'Adjuntar archivo'}
+                <input type="file" multiple accept="image/*,application/pdf,.doc,.docx,.xls,.xlsx" className="hidden" disabled={subiendo} onChange={e => { subirAdjuntos([...e.target.files]); e.target.value = ''; }} />
+              </label>
+            </div>
+            <div className="flex gap-2 pt-1">
+              <button onClick={guardarAbierta} disabled={procesando === abierta.id} className="flex-1 bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-xs font-black uppercase py-2.5 rounded-card">{procesando === abierta.id ? 'Guardando…' : 'Guardar'}</button>
+              <button onClick={() => imprimirPDF(abierta)} className="border border-zinc-700 hover:border-red-500 text-zinc-300 text-xs font-black uppercase px-3 rounded-card flex items-center gap-1"><Printer className="w-3.5 h-3.5" /> PDF</button>
+              <button onClick={() => setAbierta(null)} className="text-xs text-zinc-400 uppercase font-bold px-3">Cerrar</button>
             </div>
           </div>
         </div>

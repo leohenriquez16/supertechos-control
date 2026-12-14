@@ -9,7 +9,8 @@
 // la cotización en Odoo. Nada de volumen extra sin papel.
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Loader2, Plus, X, Trash2, FileText, Send, CheckCircle2, Hammer } from 'lucide-react';
+import { Loader2, Plus, X, Trash2, FileText, Send, CheckCircle2, Hammer, Printer } from 'lucide-react';
+import { membreteHTML, MEMBRETE_CSS } from '../../lib/membrete';
 import * as db from '../../lib/db';
 import { formatRD, formatFechaCorta } from '../../lib/helpers/formato';
 import { puedeGestionarOC } from '../../lib/helpers/excesoM2';
@@ -118,6 +119,32 @@ export default function TabCambios({ usuario, proyecto, data, esAdmin, onRecarga
         : 'Agradecemos confirmar su aprobación respondiendo este correo para proceder con los trabajos adicionales descritos. Este monto se suma al valor de la cotización original.'}</p>
       <p style="font-size:13px;color:#666">LH Super Techos, SRL</p>
     </div>`;
+
+  // v8.112.1: imprimir / guardar la OC como PDF (hoja timbrada + firma de aprobación del cliente)
+  const imprimirPDF = (oc) => {
+    const w = window.open('', '_blank');
+    if (!w) { alert('El navegador bloqueó la ventana. Permite ventanas emergentes para imprimir.'); return; }
+    const fecha = new Date((oc.createdAt || '').slice(0, 10) + 'T12:00:00');
+    const fechaTxt = isNaN(fecha) ? '' : fecha.toLocaleDateString('es-DO', { day: 'numeric', month: 'long', year: 'numeric' });
+    const titulo = `OC-${oc.numero} ${proyecto.referenciaOdoo || ''} ${proyecto.cliente || proyecto.nombre || ''}`.replace(/[\\/:*?"<>|]+/g, ' ').trim();
+    w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${titulo}</title><style>
+      @page { size: letter; margin: 16mm; }
+      body { font-family: Arial, sans-serif; color: #111; font-size: 13px; }
+      ${MEMBRETE_CSS}
+      .fecha { text-align: right; font-size: 12px; color: #444; margin-bottom: 10px; }
+      .firmas { display: flex; gap: 40px; margin-top: 60px; }
+      .firmas div { flex: 1; border-top: 1px solid #333; padding-top: 6px; font-size: 12px; text-align: center; }
+      .estado { font-size: 11px; color: #666; margin-top: 6px; }
+    </style></head><body>
+      ${membreteHTML(proyecto.company || proyecto.empresaEjecutora)}
+      <div class="fecha">Santo Domingo, ${fechaTxt}</div>
+      ${htmlOC(oc).replace('respondiendo este correo', 'firmando este documento').replace('respondiendo este correo', 'firmando este documento')}
+      ${oc.aprobadaPorCliente ? `<div class="estado">Aprobada por: ${oc.aprobadaPorCliente} (${oc.aprobadaVia || ''})</div>` : ''}
+      <div class="firmas"><div>Por LH Super Techos, SRL</div><div>Aprobado por el cliente<br>Nombre, firma y fecha</div></div>
+      <script>window.onload = function(){ setTimeout(function(){ window.print(); }, 300); }<\/script>
+    </body></html>`);
+    w.document.close();
+  };
 
   const enviarCorreo = async () => {
     const { oc, correo } = modalEnvio;
@@ -282,6 +309,7 @@ export default function TabCambios({ usuario, proyecto, data, esAdmin, onRecarga
             {oc.aprobadaPorCliente && <div className="text-[10px] text-purple-400">✓ Aprobó: {oc.aprobadaPorCliente} ({oc.aprobadaVia}){oc.aprobadaNota ? ` — ${oc.aprobadaNota}` : ''}</div>}
 
             <div className="flex gap-1.5 flex-wrap pt-1">
+              <button onClick={() => imprimirPDF(oc)} className="border border-zinc-700 hover:border-red-500 text-zinc-300 text-[10px] font-black uppercase px-3 py-2 rounded-card flex items-center gap-1"><Printer className="w-3 h-3" /> Imprimir PDF</button>
               {oc.estado === 'borrador' && (<>
                 <button onClick={() => setModalEnvio({ oc, correo: contactoEmailSugerido() })} className="bg-blue-600 hover:bg-blue-500 text-white text-[10px] font-black uppercase px-3 py-2 rounded-card flex items-center gap-1"><Send className="w-3 h-3" /> Enviar por correo</button>
                 <button onClick={() => marcarEnviadaManual(oc)} className="border border-zinc-700 hover:border-blue-500 text-zinc-300 text-[10px] font-black uppercase px-3 py-2 rounded-card">Se envió por otra vía</button>

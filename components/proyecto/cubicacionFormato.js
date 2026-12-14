@@ -89,6 +89,12 @@ export function armarModeloCubicacion({ c, previas = [], proyecto, sistemas = {}
     proyecto: proyecto.nombre || '', cliente: proyecto.cliente || '', cotizacion: proyecto.referenciaOdoo || '',
     contratista: proyecto.empresaEjecutora === 'prouco' ? 'Prouco Group Dominicana, SRL' : 'LH Super Techos, SRL',
     tareasCols, grupos, contrato: bloque(contratoSub, 0, 0), anterior, actual, acumulada,
+    // v8.117.0: cómo va el anticipo (nota al pie)
+    anticipo: Number(proyecto.anticipoMonto) > 0 ? {
+      monto: r2(proyecto.anticipoMonto), pct: Number(proyecto.amortizacionPct) || 0,
+      anterior: r2(prevAmort), estaCub: r2(actual.amort), acumulado: r2(prevAmort + actual.amort),
+      pendiente: r2(Math.max(0, Number(proyecto.anticipoMonto) - prevAmort - actual.amort)),
+    } : null,
   };
 }
 
@@ -143,6 +149,12 @@ export function htmlCubicacionFormato(m, { membrete = '', membreteCss = '', conP
     ${(m.actual.amort || m.acumulada.amort) ? pie('amort', 'AMORTIZACIÓN DEL ANTICIPO') : ''}
     ${pie('neto', 'NETO A PAGAR', ' pn')}
   </table>
+  ${m.anticipo ? `<table class="enc" style="margin-top:10px"><tr><td class="k" colspan="2">Amortización del anticipo (${m.anticipo.pct}% del total con ITBIS de cada cubicación)</td></tr>
+    <tr><td>Anticipo recibido</td><td style="text-align:right">RD$ ${num(m.anticipo.monto)}</td></tr>
+    <tr><td>Amortizado en cubicaciones anteriores</td><td style="text-align:right">RD$ ${num(m.anticipo.anterior)}</td></tr>
+    <tr><td>Amortizado en esta cubicación</td><td style="text-align:right">RD$ ${num(m.anticipo.estaCub)}</td></tr>
+    <tr><td><b>Total amortizado</b></td><td style="text-align:right"><b>RD$ ${num(m.anticipo.acumulado)}</b></td></tr>
+    <tr><td><b>Pendiente por amortizar</b></td><td style="text-align:right;background:#FFF1C9"><b>RD$ ${num(m.anticipo.pendiente)}</b></td></tr></table>` : ''}
   <div style="margin-top:6px;color:#666">Se cubican los m² con el sistema completo terminado. Las columnas por tarea son el avance reportado en obra.</div>
   <div class="firmas"><div>Por ${esc(m.contratista)}</div><div>Revisado y aprobado por el cliente<br>Nombre, firma y fecha</div></div>
   ${conPrint ? '<script>window.onload = function(){ setTimeout(function(){ window.print(); }, 300); }<\/script>' : ''}
@@ -241,6 +253,19 @@ export async function descargarExcelCubicacion(m, nombreArchivo) {
   const rAm = conAm ? pieFila('AMORTIZACIÓN DEL ANTICIPO', (col) => col === 'E' ? null : (col === L(colAnt + 1) ? m.anterior.amort : col === L(colAnt + 3) ? m.actual.amort : m.acumulada.amort)) : null;
   pieFila('NETO A PAGAR', (col) => col === 'E' ? { formula: `E${rTot}` } : ({ formula: `${col}${rTot}${rRet ? `-${col}${rRet}` : ''}${rAm ? `-${col}${rAm}` : ''}` }), true);
   r += 1;
+  if (m.anticipo) {
+    const a = m.anticipo;
+    const filasA = [[`Amortización del anticipo (${a.pct}% del total con ITBIS de cada cubicación)`, null],
+      ['Anticipo recibido', a.monto], ['Amortizado en cubicaciones anteriores', a.anterior], ['Amortizado en esta cubicación', a.estaCub]];
+    const r0 = r;
+    filasA.forEach(([t, v], i) => {
+      set(r, 2, t); const cv = set(r, 3, v, { numFmt: RD }); ws.mergeCells(r, 3, r, 5);
+      if (i === 0) { fill(ws.getRow(r).getCell(2), SALMON); ws.getRow(r).getCell(2).font = { bold: true }; }
+      void cv; r++;
+    });
+    set(r, 2, 'Total amortizado', { font: { bold: true } }); set(r, 3, { formula: `C${r0 + 2}+C${r0 + 3}` }, { numFmt: RD, font: { bold: true } }); ws.mergeCells(r, 3, r, 5); r++;
+    set(r, 2, 'Pendiente por amortizar', { font: { bold: true } }); const cp = set(r, 3, { formula: `MAX(0,C${r0 + 1}-C${r - 1})` }, { numFmt: RD, font: { bold: true } }); fill(cp, 'FFFFF1C9'); ws.mergeCells(r, 3, r, 5); r += 2;
+  }
   ws.getRow(r).getCell(2).value = 'Se cubican los m² con el sistema completo terminado. Las columnas por tarea son el avance reportado en obra.';
   ws.getRow(r).getCell(2).font = { italic: true, color: { argb: 'FF666666' }, size: 9 };
   ws.views = [{ state: 'frozen', xSplit: 2, ySplit: h2 }];

@@ -264,7 +264,10 @@ export default function CubicacionesProyecto({ proyecto, usuario, esAdmin, data,
   };
   const excelCubicacion = async (c) => {
     setDescargando(c.id + 'xls');
-    try { await descargarExcelCubicacion(modeloDe(c), nombreArchivo(c, '.xlsx')); }
+    try { await descargarExcelCubicacion(modeloDe(c), nombreArchivo(c, '.xlsx'), {
+      logoUrl: proyecto.empresaEjecutora === 'prouco' ? '/logo-prouco.png' : '/logo-super-techos.png',
+      empresa: proyecto.empresaEjecutora === 'prouco' ? 'Prouco Group Dominicana' : 'Super Techos',
+    }); }
     catch (e) { alert('No se pudo generar el Excel: ' + (e?.message || e)); }
     setDescargando(null);
   };

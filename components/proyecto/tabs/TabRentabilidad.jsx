@@ -13,7 +13,7 @@ import * as db from '../../../lib/db';
 import { formatRD, formatNum } from '../../../lib/helpers/formato';
 import { calcEstadoPagoProyecto } from '../../../lib/helpers/calculos';
 import {
-  generarPresupuestoDesdeProyecto, calcRentabilidadObra, CATEGORIAS_GASTO,
+  generarPresupuestoDesdeProyecto, calcRentabilidadObra, CATEGORIAS_GASTO, aplicarOcAlPresupuestoVigente,
 } from '../../../lib/helpers/presupuestoObra';
 import ExcesoM2Card from '../rentabilidad/ExcesoM2Card';
 import { refsDeObra } from '../../../lib/helpers/refsObra';
@@ -287,6 +287,28 @@ export default function TabRentabilidad({ proyecto, data, usuario, esAdmin }) {
 
   return (
     <div className="space-y-5">
+      {/* v8.118.0: órdenes de cambio aplicadas que todavía no están dentro del presupuesto */}
+      {(() => {
+        const vig = versiones.find(v => v.estado === 'aprobado') || versiones.find(v => v.estado === 'borrador');
+        const dentro = vig?.venta?.ocsIncluidas || [];
+        const desde = String(vig?.venta?.fotoAt || vig?.createdAt || '');
+        const pend = ordenesCambio.filter(o => o.estado === 'aplicada' && !dentro.includes(o.id) && (!desde || String(o.aplicadaAt || '9999') > desde));
+        if (!vig || !pend.length || !esAdmin) return null;
+        const meter = async () => {
+          try {
+            let ult = null;
+            for (const oc of pend) ult = await aplicarOcAlPresupuestoVigente(db, { oc, proyecto, sistemas: data.sistemas, config: data.config, usuarioId: usuario?.id });
+            await cargar();
+            if (ult?.nueva) alert(`Se creó la v${ult.version} (borrador) con ${pend.map(o => 'OC-' + o.numero).join(', ')}. Apruébala cuando la revises.`);
+          } catch (e) { alert('Error: ' + (e?.message || e)); }
+        };
+        return (
+          <div className="border border-amber-700 bg-amber-950/30 p-3 flex flex-wrap items-center gap-3 text-xs text-amber-200">
+            <span className="flex-1">{pend.map(o => `OC-${o.numero} (+${(o.lineas || []).reduce((s, l) => s + (Number(l.m2) || 0), 0)} m²)`).join(', ')} aplicada{pend.length > 1 ? 's' : ''} pero no está{pend.length > 1 ? 'n' : ''} en el presupuesto: los m², los materiales y la MDO siguen con lo cotizado.</span>
+            <button onClick={meter} className="px-3 py-1.5 bg-amber-600 hover:bg-amber-500 text-black font-bold uppercase text-[10px]">Meter al presupuesto</button>
+          </div>
+        );
+      })()}
       {/* Header versiones + acciones */}
       <div className="flex flex-wrap items-center gap-2">
         {versiones.map(v => (

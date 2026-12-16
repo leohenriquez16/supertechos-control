@@ -10,10 +10,11 @@
 // Lista existentes con signed URLs (bucket privado).
 
 import React, { useEffect, useRef, useState } from 'react';
-import { Camera, Loader2, Trash2, AlertCircle, Image as ImageIcon } from 'lucide-react';
+import { Camera, Loader2, Trash2, AlertCircle, Image as ImageIcon, RotateCw } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
-import { subirFotoSurvey, getSignedUrlFotoSurvey } from '../../lib/surveys';
+import { subirFotoSurvey, getSignedUrlFotoSurvey, girarFotoSurvey } from '../../lib/surveys';
 import CamaraRafaga, { camaraEnVivoDisponible } from './CamaraRafaga'; // v8.97.0: varias fotos seguidas
+import { pedirPermisoMovimiento } from '../../lib/helpers/orientacionCamara'; // v8.120.0: fotos derechas
 
 // v8.94.0: fotos subiendo en este momento (en todo el formulario). El formulario no deja pausar ni cerrar
 // mientras haya alguna: al salir, la subida se cortaría y la foto se perdería sin aviso.
@@ -144,6 +145,26 @@ export default function PhotoCapture({ visitId, areaId = null, field, value, onC
     }
   };
 
+  // v8.120.0: «Girar» 90° horario. Se guarda en el ERP, así sale derecha en todo (PDF, plataforma del banco).
+  const [girando, setGirando] = useState(null); // id de la foto que se está girando
+  const girar = async (photo) => {
+    if (girando) return;
+    setGirando(photo.id);
+    setErrorMsg(null);
+    try {
+      const row = await girarFotoSurvey(photo, 90);
+      const signedUrl = await getSignedUrlFotoSurvey(row.storage_path, 3600);
+      const nuevos = itemsRef.current.map((p) => (p.id === photo.id ? { ...p, ...row, signedUrl } : p));
+      itemsRef.current = nuevos;
+      setItems(nuevos);
+      onChange?.(nuevos);
+    } catch (e) {
+      setErrorMsg(`No se pudo girar la foto: ${e?.message || e}`);
+    } finally {
+      setGirando(null);
+    }
+  };
+
   const minOk = !field.min || items.length >= field.min;
   const maxAlcanzado = field.max != null && items.length >= field.max;
 
@@ -183,6 +204,17 @@ export default function PhotoCapture({ visitId, areaId = null, field, value, onC
               >
                 <Trash2 className="w-3 h-3" />
               </button>
+              {/* v8.120.0: siempre visible (en el iPad no hay «hover»). Cada toque gira 90° a la derecha. */}
+              <button
+                type="button"
+                onClick={() => girar(p)}
+                disabled={!!girando}
+                className="absolute bottom-1 left-1 bg-black/70 hover:bg-blue-700 text-white p-1.5 rounded-full disabled:opacity-60"
+                title="Girar a la derecha"
+                aria-label="Girar foto a la derecha"
+              >
+                {girando === p.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <RotateCw className="w-4 h-4" />}
+              </button>
             </div>
           ))}
         </div>
@@ -200,7 +232,7 @@ export default function PhotoCapture({ visitId, areaId = null, field, value, onC
             {/* v8.97.0: «Cámara» abre la cámara en ráfaga (varias fotos y se suben juntas); sin soporte, la del teléfono */}
             <input ref={camaraRef} type="file" accept="image/*" capture="environment" multiple disabled={subiendo} onChange={(e) => handleArchivos(e.target.files)} className="hidden" />
             <button type="button" disabled={subiendo}
-              onClick={() => { if (camaraEnVivoDisponible()) setRafaga(true); else camaraRef.current?.click(); }}
+              onClick={() => { if (camaraEnVivoDisponible()) { pedirPermisoMovimiento(); setRafaga(true); } else camaraRef.current?.click(); }}
               className={`flex flex-col items-center justify-center gap-1.5 font-bold text-zinc-200 bg-zinc-950 border-2 border-zinc-700 hover:border-red-600 rounded-card py-5 ${subiendo ? 'cursor-wait' : 'cursor-pointer'}`}>
               <Camera className="w-7 h-7 text-red-500" /> Cámara
               <span className="text-[10px] font-normal text-zinc-500 -mt-1">varias seguidas</span>

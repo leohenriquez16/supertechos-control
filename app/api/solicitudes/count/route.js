@@ -3,6 +3,8 @@
 import { createClient } from '@supabase/supabase-js';
 
 export const dynamic = 'force-dynamic';
+// v8.120.1: sin esto Next guarda para siempre las consultas de URL fija (ruta solo-GET + force-dynamic).
+export const fetchCache = 'force-no-store';
 
 export async function GET() {
   try {

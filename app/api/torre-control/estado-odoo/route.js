@@ -7,6 +7,8 @@ import { createClient } from '@supabase/supabase-js';
 
 export const maxDuration = 30;
 export const dynamic = 'force-dynamic';
+// v8.120.1: sin esto Next guarda para siempre las consultas de URL fija (ruta solo-GET + force-dynamic).
+export const fetchCache = 'force-no-store';
 
 const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_KEY);
 

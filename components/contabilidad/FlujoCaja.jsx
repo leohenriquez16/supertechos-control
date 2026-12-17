@@ -44,9 +44,12 @@ const diasHabilesEntre = (desde, hasta) => {
   return n;
 };
 // Semáforo de frescura del extracto: verde ≤1 día hábil, amarillo 2-3, rojo más o sin extracto.
-const semaforoBanco = (alDiaHasta, hoyStr) => {
-  if (!alDiaHasta) return { color: 'bg-red-500', texto: 'sin extracto', nivel: 2 };
-  const d = diasHabilesEntre(alDiaHasta, hoyStr);
+// v8.120.2: mide `cargadoEl` (cuándo entró data del banco), no la fecha del último
+// movimiento. Una cuenta quieta con el extracto al día sale verde, como debe ser;
+// el rojo queda para extractos que de verdad faltan.
+const semaforoBanco = (cargadoEl, hoyStr) => {
+  if (!cargadoEl) return { color: 'bg-red-500', texto: 'sin extracto', nivel: 2 };
+  const d = diasHabilesEntre(cargadoEl, hoyStr);
   if (d <= 1) return { color: 'bg-green-500', texto: 'al día', nivel: 0 };
   if (d <= 3) return { color: 'bg-yellow-500', texto: `${d} días hábiles de atraso`, nivel: 1 };
   return { color: 'bg-red-500', texto: `${d} días hábiles de atraso`, nivel: 2 };
@@ -283,7 +286,7 @@ export default function FlujoCaja({ empresa, setEmpresa }) {
   const advertencias = empresasSel.flatMap(k => odoo[k]?.advertencias || []);
   const sinOdoo = empresasSel.filter(k => flujos[k]?.fuenteSaldo === 'manual');
   const bancosAtrasados = empresasSel.flatMap(k => (flujos[k]?.bancos || [])
-    .map(c => ({ ...c, emp: k, sem: semaforoBanco(c.alDiaHasta, hoyStr) })).filter(c => c.sem.nivel === 2));
+    .map(c => ({ ...c, emp: k, sem: semaforoBanco(c.cargadoEl, hoyStr) })).filter(c => c.sem.nivel === 2));
 
   // ── Render ──
   return (
@@ -332,7 +335,7 @@ export default function FlujoCaja({ empresa, setEmpresa }) {
       {bancosAtrasados.length > 0 && !loading && (
         <div className="bg-yellow-900/20 border border-yellow-700 rounded-card text-yellow-300 p-2 text-xs flex items-start gap-2">
           <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-          <span>Cuentas con extracto atrasado (más de 3 días hábiles) o sin extracto en Odoo: {bancosAtrasados.map(c => `${c.nombre} ${c.numero ? '…' + c.numero.slice(-4) : ''} (${c.alDiaHasta ? 'al ' + fechaCorta(c.alDiaHasta) : 'sin extracto'})`).join(' · ')}. Su saldo puede no reflejar los últimos movimientos.</span>
+          <span>Cuentas sin carga de extracto hace más de 3 días hábiles o sin extracto en Odoo: {bancosAtrasados.map(c => `${c.nombre} ${c.numero ? '…' + c.numero.slice(-4) : ''} (${c.cargadoEl ? 'cargado el ' + fechaCorta(c.cargadoEl) : 'sin extracto'})`).join(' · ')}. Su saldo puede no reflejar los últimos movimientos.</span>
         </div>
       )}
 
@@ -599,7 +602,7 @@ export default function FlujoCaja({ empresa, setEmpresa }) {
                   <tbody>
                     {empresasSel.flatMap(k => (flujos[k]?.bancos || []).map(c => ({ ...c, emp: k }))).map(c => {
                       const info = EMPRESAS_RECEPTORAS[c.emp];
-                      const sem = semaforoBanco(c.alDiaHasta, hoyStr);
+                      const sem = semaforoBanco(c.cargadoEl, hoyStr);
                       const rd = c.moneda === 'USD' ? c.saldo * tasa : c.saldo;
                       return (
                         <tr key={`${c.emp}-${c.diarioId}`} className="border-b border-zinc-800/30">
@@ -607,9 +610,10 @@ export default function FlujoCaja({ empresa, setEmpresa }) {
                           <td className="px-2 py-1.5 text-zinc-200">{c.nombre}{c.numero && <span className="ml-1.5 font-mono text-[10px] text-zinc-500">{c.numero}</span>}</td>
                           <td className={`px-2 py-1.5 text-right tabular-nums ${c.saldo < 0 ? 'text-red-400' : 'text-zinc-300'}`}>{c.moneda === 'USD' ? fmtUS(c.saldo) : formatRD(c.saldo)}</td>
                           <td className={`px-2 py-1.5 text-right tabular-nums font-bold ${rd < 0 ? 'text-red-400' : 'text-zinc-100'}`}>{formatRD(rd)}</td>
-                          <td className="px-2 py-1.5 pl-4 whitespace-nowrap text-zinc-400" title={sem.texto}>
-                            <span className={`inline-block w-2 h-2 rounded-full mr-1.5 ${sem.color}`} />{c.alDiaHasta ? fechaCorta(c.alDiaHasta) : 'sin extracto'}
-                            {sem.nivel > 0 && c.alDiaHasta && <span className="ml-1 text-[9px] text-zinc-600">({sem.texto})</span>}
+                          <td className="px-2 py-1.5 pl-4 whitespace-nowrap text-zinc-400" title={`Extracto cargado: ${sem.texto}${c.alDiaHasta ? ` · último movimiento ${fechaCorta(c.alDiaHasta)}` : ''}`}>
+                            <span className={`inline-block w-2 h-2 rounded-full mr-1.5 ${sem.color}`} />{c.cargadoEl ? fechaCorta(c.cargadoEl) : 'sin extracto'}
+                            {sem.nivel > 0 && c.cargadoEl && <span className="ml-1 text-[9px] text-zinc-600">({sem.texto})</span>}
+                            {c.alDiaHasta && c.alDiaHasta !== c.cargadoEl && <span className="ml-1 text-[9px] text-zinc-600">· últ. mov. {fechaCorta(c.alDiaHasta)}</span>}
                           </td>
                         </tr>
                       );

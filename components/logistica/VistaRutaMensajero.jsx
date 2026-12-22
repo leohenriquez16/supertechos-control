@@ -1,20 +1,23 @@
 'use client';
 
-// v8.121.0: Ruta del mensajero — SOLO LECTURA (la pidió Leo para Lily).
+// v8.121.0: Ruta del mensajero (la pidió Leo para Lily): ver y AGREGAR paradas.
 // Muestra, por día, las paradas del mensajero, por dónde anduvo (GPS) y dónde está ahora.
 // Mensajero = responsable de un vehículo tipo «motor» de la flota (sin nombres fijos: si
-// cambia la persona, basta cambiar el responsable en Vehículos). Armar o editar la ruta
-// sigue siendo en Rutas (admin / almacén); aquí no hay ningún botón que escriba.
+// cambia la persona, basta cambiar el responsable en Vehículos). Aquí se agregan paradas y se
+// crea la ruta del día si no hay (hoy o futuro). Quitar, reordenar, marcar hechas y cambiar
+// chofer/vehículo sigue siendo en Rutas (admin / almacén).
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Loader2, RefreshCw, ChevronLeft, ChevronRight, Bike } from 'lucide-react';
+import { Loader2, RefreshCw, ChevronLeft, ChevronRight, Bike, Plus, SlidersHorizontal } from 'lucide-react';
 import * as db from '../../lib/db';
 import { toast } from '../../lib/toast';
 import { esViajeCancelado } from '../../lib/helpers/rutas';
-import { reducirPuntos, sumarDias } from '../../lib/helpers/rutasOficina';
+import { reducirPuntos, sumarDias, construirCandidatos, siguienteOrden } from '../../lib/helpers/rutasOficina';
 import { llamarApi } from './rutas/llamarApi';
 import MapaRuta from './rutas/MapaRuta';
 import ListaParadas from './rutas/ListaParadas';
+import BuscadorParada from './rutas/BuscadorParada';
+import FormParadaAvanzada from './rutas/FormParadaAvanzada';
 
 const hoyRD = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Santo_Domingo' }).format(new Date());
 const hora = (iso) => iso ? new Date(iso).toLocaleTimeString('es-DO', { hour: '2-digit', minute: '2-digit', hour12: true, timeZone: 'America/Santo_Domingo' }) : null;
@@ -23,7 +26,7 @@ const ESTADO = { planificado: 'Sin salir', en_curso: 'En la calle', completado: 
 const REFRESCO = 60 * 1000;
 const nada = () => {};
 
-export default function VistaRutaMensajero({ data }) {
+export default function VistaRutaMensajero({ usuario, data }) {
   const [fecha, setFecha] = useState(hoyRD());
   const [viajes, setViajes] = useState([]);
   const [codigos, setCodigos] = useState({});
@@ -32,19 +35,37 @@ export default function VistaRutaMensajero({ data }) {
   const [recorrido, setRecorrido] = useState([]);
   const [loading, setLoading] = useState(true);
   const [viajeSel, setViajeSel] = useState(null);
+  const [lugares, setLugares] = useState([]);
+  const [suplidores, setSuplidores] = useState([]);
+  const [ubicaciones, setUbicaciones] = useState([]);
+  const [puntoMapa, setPuntoMapa] = useState(null);
+  const [focoMapa, setFocoMapa] = useState(null);
+  const [avanzada, setAvanzada] = useState(null); // { texto } — «Más opciones»
+  const [creando, setCreando] = useState(false);
   const pedido = useRef(0);
+
+  // Lugares para el buscador (una sola vez).
+  useEffect(() => {
+    db.listarLugaresLogisticos().then(setLugares).catch(() => {});
+    db.listarSuplidores().then(setSuplidores).catch(() => {});
+    db.listarUbicacionesCliente().then(setUbicaciones).catch(() => {});
+  }, []);
+  const candidatos = useMemo(() => construirCandidatos({ proyectos: data.proyectos || [], ubicaciones, clientes: data.clientes || [], suplidores, lugares }),
+    [data.proyectos, data.clientes, ubicaciones, suplidores, lugares]);
 
   const motores = useMemo(() => (data.vehiculos || []).filter(v => v.tipo === 'motor' && v.activo !== false), [data.vehiculos]);
   const idsMotor = useMemo(() => new Set(motores.map(v => v.id)), [motores]);
   const idsMensajero = useMemo(() => new Set(motores.map(v => v.responsableId).filter(Boolean)), [motores]);
   const esHoy = fecha === hoyRD();
 
+  const rutasDelDia = async () => (await db.listarViajes({ fecha }))
+    .filter(v => !esViajeCancelado(v) && (idsMotor.has(v.vehiculoId) || idsMensajero.has(v.choferId)));
+
   const recargar = async ({ silencioso = false } = {}) => {
     const mio = ++pedido.current;
     if (!silencioso) setLoading(true);
     try {
-      const vs = (await db.listarViajes({ fecha }))
-        .filter(v => !esViajeCancelado(v) && (idsMotor.has(v.vehiculoId) || idsMensajero.has(v.choferId)));
+      const vs = await rutasDelDia();
       const ids = [...new Set(vs.flatMap(v => v.paradas.map(p => p.requisicionId)).filter(Boolean))];
       const reqs = ids.length ? await db.listarRequisiciones({ ids }).catch(() => []) : [];
       if (mio !== pedido.current) return; // ya se pidió otra fecha
@@ -87,6 +108,40 @@ export default function VistaRutaMensajero({ data }) {
     // eslint-disable-next-line
   }, [fecha, motorId]);
 
+  // ===== Agregar (hoy o futuro; una ruta terminada ya no se toca) =====
+  const fechaAbierta = fecha >= hoyRD();
+  const puedeAgregar = !!viaje && fechaAbierta && viaje.estado !== 'completado';
+  const puedeCrear = !loading && fechaAbierta && !!motor?.responsableId && !viajes.some(v => v.estado !== 'completado');
+  useEffect(() => { setPuntoMapa(null); setAvanzada(null); }, [viaje?.id, fecha]);
+  const elegirLugarMapa = (l) => {
+    setAvanzada(null);
+    setPuntoMapa({ lat: l.lat, lng: l.lng, nombre: l.nombre, detalle: l.detalle });
+    setFocoMapa({ lat: l.lat, lng: l.lng, zoom: 17, clave: Date.now() });
+  };
+  const agregar = async ({ cand, tipo, nota }) => {
+    try {
+      await db.agregarParada({ viajeId: viaje.id, orden: siguienteOrden(viaje.paradas), tipo, lugar: cand.lugar, proyectoId: cand.proyectoId || null, lat: cand.lat, lng: cand.lng, descripcion: nota || '' });
+      toast.success('Parada agregada a la ruta del mensajero.');
+      await recargar({ silencioso: true });
+      return true;
+    } catch (e) { toast.error('No se pudo agregar la parada: ' + (e?.message || e)); return false; }
+  };
+  const crearRuta = async () => {
+    if (creando) return;
+    setCreando(true);
+    try {
+      // Se vuelve a mirar la base: Rutas pudo haberla creado mientras tanto.
+      const ya = (await rutasDelDia()).find(v => v.estado !== 'completado');
+      const id = ya?.id || await db.crearViaje({
+        fecha, choferId: motor.responsableId, choferNombre: (data.personal || []).find(p => p.id === motor.responsableId)?.nombre || '',
+        vehiculo: `${motor.marca} ${motor.modelo}`, vehiculoId: motor.id, tipoEnvio: 'camion', creadoPorId: usuario?.id,
+      });
+      setViajeSel(id);
+      await recargar({ silencioso: true });
+    } catch (e) { toast.error('No se pudo crear la ruta: ' + (e?.message || e)); }
+    setCreando(false);
+  };
+
   const nombreObra = (pid) => { const p = (data.proyectos || []).find(x => x.id === pid); return p ? ([p.referenciaOdoo, p.cliente || p.nombre].filter(Boolean).join(' · ') || pid) : pid; };
   const mensajero = viaje?.choferNombre || (data.personal || []).find(p => p.id === motor?.responsableId)?.nombre || '';
   const activas = (viaje?.paradas || []).filter(p => p.estado !== 'cancelada');
@@ -113,7 +168,9 @@ export default function VistaRutaMensajero({ data }) {
       <div className="grid lg:grid-cols-[minmax(0,1fr)_400px] gap-4">
         <div className="min-w-0">
           <MapaRuta viaje={viaje} proyectos={data.proyectos || []} nombreObra={nombreObra} listas={[]} diligencias={[]}
-            gpsUnidades={gps} vehiculos={data.vehiculos || []} recorrido={recorrido} puntoMapa={null} onMapClick={null} height={460} />
+            gpsUnidades={gps} vehiculos={data.vehiculos || []} recorrido={recorrido} puntoMapa={puntoMapa}
+            onMapClick={puedeAgregar ? (lat, lng) => { setAvanzada(null); setPuntoMapa({ lat, lng }); } : null}
+            foco={focoMapa} onElegirLugar={puedeAgregar ? elegirLugarMapa : null} height={460} />
           {gpsFallo && <div className="text-xs text-amber-400 mt-2">El GPS no respondió ahora; las paradas sí están al día.</div>}
         </div>
         <div className="space-y-2 min-w-0">
@@ -129,11 +186,25 @@ export default function VistaRutaMensajero({ data }) {
                 <div className="text-xs text-zinc-400">
                   {[ESTADO[viaje.estado] || viaje.estado, `${hechas} de ${activas.length} paradas hechas`, hora(viaje.horaInicio) && `salió ${hora(viaje.horaInicio)}`, hora(viaje.horaFin) && `terminó ${hora(viaje.horaFin)}`].filter(Boolean).join(' · ')}
                 </div>
+                {puedeAgregar && (avanzada
+                  ? <FormParadaAvanzada viaje={viaje} candidatos={candidatos} textoInicial={avanzada.texto} onCerrar={() => setAvanzada(null)} onGuardado={() => recargar({ silencioso: true })} />
+                  : <div className="space-y-1.5">
+                    <BuscadorParada key={viaje.id} candidatos={candidatos} puntoMapa={puntoMapa} onLimpiarPuntoMapa={() => setPuntoMapa(null)}
+                      onAgregar={agregar} onMasOpciones={(texto) => setAvanzada({ texto })} onElegirLugarMapa={elegirLugarMapa} />
+                    <button onClick={() => setAvanzada({ texto: '' })} className="text-xs font-bold border border-zinc-700 hover:border-cyan-600 text-zinc-400 px-2.5 py-1.5 rounded-card flex items-center gap-1">
+                      <SlidersHorizontal className="w-3.5 h-3.5" /> Más opciones (adjuntar documento, recoger y entregar)
+                    </button>
+                  </div>)}
                 {viaje.paradas.length
                   ? <ListaParadas viaje={viaje} proyectos={data.proyectos || []} nombreObra={nombreObra} codigoReq={(id) => codigos[id] || null}
                       editable={false} puedeMarcar={false} gpsRevisado={!!viaje.gpsRevisadoAt} onReordenar={nada} onMarcarHecha={nada} onQuitar={nada} />
                   : <div className="border border-dashed border-zinc-700 rounded-card p-5 text-center text-sm text-zinc-400">La ruta está creada, pero todavía no tiene paradas.</div>}
               </>}
+          {puedeCrear && (
+            <button onClick={crearRuta} disabled={creando} className="w-full bg-cyan-700 hover:bg-cyan-600 disabled:opacity-40 text-white text-sm font-black py-2.5 rounded-card flex items-center justify-center gap-2">
+              {creando ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />} {viaje ? 'Crear otra ruta para este día' : 'Crear la ruta de este día'}
+            </button>
+          )}
         </div>
       </div>
     </div>

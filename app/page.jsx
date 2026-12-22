@@ -115,6 +115,7 @@ const VistaAlmacen = cargarVista(() => import('../components/logistica/VistaAlma
 const VistaCompras = cargarVista(() => import('../components/logistica/VistaCompras'), CargandoVista); // v8.67.0
 const VistaImportaciones = cargarVista(() => import('../components/logistica/VistaImportaciones'), CargandoVista); // v8.77.0
 const VistaRutas = cargarVista(() => import('../components/logistica/VistaRutas'), CargandoVista); // v8.29.0
+const VistaRutaMensajero = cargarVista(() => import('../components/logistica/VistaRutaMensajero'), CargandoVista); // v8.121.0
 import InicioChofer from '../components/logistica/InicioChofer'; // v8.29.0
 import TarjetaRutaHoy from '../components/logistica/TarjetaRutaHoy'; // rutas-chofer
 const TabCambios = cargarVista(() => import('../components/cambios/TabCambios'), CargandoVista); // v8.30.0
@@ -464,6 +465,7 @@ const vistaPermitida = (v, u, data) => {
     case 'recubre': return r('owner') || r('rentabilidad');
     case 'almacen': case 'compras': case 'importaciones': return admin || r('almacen') || r('facturas');
     case 'rutas': return admin || r('almacen');
+    case 'rutaMensajero': return admin || r('facturas'); // v8.121.0: solo lectura (Lily)
     case 'tareas': case 'miVehiculo': case 'pendientes': case 'gotera': case 'miPerfil':
     case 'programas': case 'citas': case 'proyecto':
       return true;
@@ -868,6 +870,7 @@ export default function App() {
       // v8.67.0: Compras — todo lo pedido que no está en almacén, por estado o por artículo
       { id: 'compras', label: 'Compras', icon: ShoppingCart, vista: 'compras' },
       { id: 'importaciones', label: 'Importaciones', icon: Ship, vista: 'importaciones' }, // v8.77.0
+      ...(tieneRol(usuario, 'facturas') ? [{ id: 'rutaMensajero', label: 'Ruta del mensajero', icon: Truck, vista: 'rutaMensajero' }] : []), // v8.121.0
       // v8.27.38: Lily (capturista) también llena el módulo de Vehículos.
       { id: 'vehiculos', label: 'Vehículos', icon: Car, vista: 'vehiculos' },
       { id: 'gotera', label: 'Gotera', icon: CloudRain, vista: 'gotera' },
@@ -1106,6 +1109,7 @@ export default function App() {
         {(esAdmin || tieneRol(usuario, 'almacen') || tieneRol(usuario, 'facturas')) && vista === 'importaciones' && <VistaImportaciones usuario={usuario} onVolver={esAdmin ? volverAtras : undefined} />}
         {vista === 'miVehiculo' && <MiVehiculo usuario={usuario} data={data} onRecargar={recargar} />}
         {(esAdmin || tieneRol(usuario, 'almacen')) && vista === 'rutas' && <VistaRutas usuario={usuario} data={data} onVolver={esAdmin ? volverAtras : undefined} />}
+        {(esAdmin || tieneRol(usuario, 'facturas')) && vista === 'rutaMensajero' && <VistaRutaMensajero data={data} />}
         {esAdmin && vista === 'planObras' && <PlanObras usuario={usuario} data={data} onVolver={volverAtras} onVerProyecto={(p) => { setVolverDetalleA('planObras'); setProyectoActivo(p); setVista('proyecto'); setTab('cronograma'); }} onRecargar={recargar} />}
         {tieneRol(usuario, 'owner') && vista === 'carga' && <VistaCarga usuario={usuario} data={data} onVolver={volverAtras} />}
         {vista === 'pendientes' && (

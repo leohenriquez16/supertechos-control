@@ -258,8 +258,8 @@ export default function InicioSupervisor({ usuario, data, onIrAReportar, onVerPr
         </div>
       )}
 
-      {/* v8.95.0: Mis oficinas de hoy (campañas de levantamiento; solo sale si tiene oficinas asignadas) */}
-      <TarjetaMisOficinasHoy key={recargaOficinas} usuario={usuario} data={data}
+      {/* v8.95.0: Mis oficinas de Banreservas (campañas de levantamiento; solo sale si tiene oficinas asignadas) */}
+      <TarjetaMisOficinasHoy key={recargaOficinas} usuario={usuario} data={data} verProximas
         onAbrirOficina={(proyecto, site) => setFormCampana({ proyecto, site })} />
       {formCampana && (
         <DynamicSurveyForm
